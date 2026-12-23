@@ -1,0 +1,67 @@
+package com.safesphere.app
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.telephony.SmsManager
+import androidx.core.content.ContextCompat
+
+sealed class SmsSendResult {
+    data class Submitted(val recipients: Int) : SmsSendResult()
+    data class Failed(val reason: String) : SmsSendResult()
+}
+
+/**
+ * Sends SMS alerts to explicitly saved trusted contacts.
+ * "Submitted" means Android accepted the send request; it does NOT mean delivered.
+ */
+object SmsAlertSender {
+    fun send(context: Context, contacts: List<ContactResponse>, message: String): SmsSendResult {
+        if (contacts.isEmpty()) {
+            return SmsSendResult.Failed("No trusted contacts are loaded. Load or add a contact first.")
+        }
+
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return SmsSendResult.Failed("SMS permission is not granted. Enable SMS permission in Android settings.")
+        }
+
+        val recipients = contacts.filter { it.phone.isNotBlank() }
+        if (recipients.isEmpty()) {
+            return SmsSendResult.Failed("No trusted contacts have a valid saved phone number.")
+        }
+
+        return try {
+            val smsManager = context.getSystemService(SmsManager::class.java)
+                ?: return SmsSendResult.Failed("SMS service is unavailable on this device.")
+
+            var submitted = 0
+            val failures = mutableListOf<String>()
+
+            recipients.forEach { contact ->
+                try {
+                    // Use a clear international-format number, e.g. +91XXXXXXXXXX.
+                    smsManager.sendTextMessage(contact.phone.trim(), null, message, null, null)
+                    submitted++
+                } catch (e: SecurityException) {
+                    failures += "${contact.name}: SMS permission denied"
+                } catch (e: IllegalArgumentException) {
+                    failures += "${contact.name}: invalid phone number"
+                } catch (e: Exception) {
+                    failures += "${contact.name}: ${e.message ?: "SMS submission failed"}"
+                }
+            }
+
+            when {
+                submitted > 0 -> SmsSendResult.Submitted(submitted)
+                failures.isNotEmpty() -> SmsSendResult.Failed(failures.joinToString("; "))
+                else -> SmsSendResult.Failed("Android did not accept the SMS requests.")
+            }
+        } catch (e: SecurityException) {
+            SmsSendResult.Failed("SMS permission denied by Android.")
+        } catch (e: Exception) {
+            SmsSendResult.Failed("SMS submission failed: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+}

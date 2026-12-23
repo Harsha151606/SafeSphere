@@ -1,0 +1,23 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.5.16'
+}
+group = 'com.safesphere'
+version = '1.0.0'
+java { sourceCompatibility = JavaVersion.VERSION_17 }
+repositories { mavenCentral() }
+dependencies {
+    implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
+    ['web','security','validation','data-jpa'].each {
+        implementation "org.springframework.boot:spring-boot-starter-$it"
+    }
+    implementation 'org.flywaydb:flyway-mysql'
+    runtimeOnly 'com.mysql:mysql-connector-j'
+    implementation 'com.google.auth:google-auth-library-oauth2-http:1.39.0'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testRuntimeOnly 'com.h2database:h2'
+}
+test { useJUnitPlatform() }
+tasks.withType(JavaCompile).configureEach { options.compilerArgs.add('-parameters') }
+test { outputs.upToDateWhen { false } }
