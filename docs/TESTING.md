@@ -40,7 +40,7 @@ From `android/` with SDK 35 and JDK 17:
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
-Use a fresh, disposable Google APIs emulator only. Start the API on 127.0.0.1 port 8080 using the development launcher in a separate terminal. Keep the Android test app signed out. Make sure no `google-services.json` file is installed. Use `adb devices` to identify the correct emulator. In the commands below replace the serial with the one shown. The optional offline test briefly enables airplane mode and restores connectivity. The evidence test grants location permission on the emulator and injects a simulated position and broadcast results. It does not send an SMS.
+Use a fresh, disposable Google APIs emulator only. The USB build UI test can also run there with an explicit reverse tunnel, the UiTest class filter and the usb flag set to true. Start the API on 127.0.0.1 port 8080 using the development launcher in a separate terminal. Keep the Android test app signed out. Make sure no `google-services.json` file is installed. Use `adb devices` to identify the correct emulator. In the commands below replace the serial with the one shown. The optional offline test briefly enables airplane mode and restores connectivity. The evidence test grants location permission on the emulator and injects a simulated position and broadcast results. It does not send an SMS.
 
 ```sh
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -51,11 +51,11 @@ adb emu geo fix -122.084 37.422
 adb shell am instrument -w -e offline true -e evidence true com.safesphere.app.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Expect four passing tests. Without the two optional flags, the radio and injected GPS cases are skipped. Use a new emulator if an interrupted run left an account signed in. The device tests enforce a local test origin and prohibit direct SMS or Firebase. The default application disables screen capture on sensitive screens.
+Expect five main tests. The optional RecoveryDrill and RadioDrill require separate invocations. Without the two optional flags, the radio and injected GPS cases are skipped. Use a new emulator if an interrupted run left an account signed in. The device tests enforce a local test origin and prohibit direct SMS or Firebase. The default application disables screen capture on sensitive screens.
 
 | Automated suite | What it verifies |
 |---|---|
-| FlowsTest, 8 tests on each database | Login, registration, recovery, refresh and revocation, contact ownership, validation, CRUD, alert idempotency including concurrency, location persistence, SMS state ordering, inbox access, acknowledgement, mocked push failure/retry/acceptance and opt-out, timers, escalation, rate limits |
+| FlowsTest, 12 tests on each database | Login, registration, recovery, refresh and revocation, contact ownership, validation, CRUD, alert idempotency including concurrency, location persistence, SMS state ordering, inbox access, acknowledgement, mocked push failure/retry/acceptance and opt-out, timers, escalation, rate limits |
 | PolicyTest, 5 tests | Permission gates, phone syntax, queue order, retry suppression, escalation, distinct provider and acknowledgement states, SMS length and status ordering, token refresh and replay |
 | LiveTest | Android Retrofit → Spring → MySQL, encrypted state reload, denied routes, contact updates, timer check-in, submitted and resolved states |
 | NetworkTest | Airplane mode leaves a durable pending record, connectivity resumes WorkManager, one server record |
@@ -67,7 +67,7 @@ Expect four passing tests. Without the two optional flags, the radio and injecte
 These checks require authorization, eligible devices and consenting test recipients. They have not been run with a live SIM or Firebase project.
 
 1. Connect a dedicated test phone over USB using the README's port-reverse command, or use a test HTTPS deployment. Confirm the debug origin before entering credentials. Register a synthetic sender and paired recipient.
-2. Deny location, enable approximate, then allow precise in separate runs. Check the location label, captured time and one database point per alert. Denial must not prevent submission. Turn off location services and repeat. Use only nonsensitive test places.
+2. Deny location, enable approximate, then allow precise in separate runs. Check the location label, captured time and the latest fix and any archived points. Denial must not prevent submission. Turn off location services and repeat. Use only nonsensitive test places.
 3. Keep automatic SMS off. Open a draft, inspect it and discard it. The only valid composer status is COMPOSER_OPENED. A Wi-Fi-only tablet or a missing SIM should never report a direct send.
 4. For an authorized direct-SMS trial, use a carrier test setup or designated test SIM and only a consenting recipient who understands the drill. Disable Firebase or use an unpaired contact. Verify denied permission, then test an enabled route. Compare callback status with the recipient's device. Check radio-off and multi-SIM default selection. A missing report must never produce DELIVERED. A human entering the SMS code is a separate action.
 5. With both internet and SMS unavailable, create a synthetic incident, background the app and restore connectivity. Verify one UUID across retries. Reboot while queued and repeat. Android [WorkManager delays are inexact](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work). A force-stopped app may need reopening.
@@ -77,6 +77,19 @@ These checks require authorization, eligible devices and consenting test recipie
 Stop the test backend and emulator after the drill. Keep all test databases and build reports private.
 
 
+### Process restart and two-device drill
+
+Use two empty, disposable AVDs named QA on port 5554 and Gateway on 5556, both booted and signed out, with Bluetooth on. Use the same SDK and default debug APK for both. The drills check the names and ports before changing network state. Run these commands from the project root.
+
+```sh
+bash scripts/recovery-drill.sh
+bash scripts/relay-drill.sh
+```
+
+RecoveryDrill stores the UUID, saves an SOS offline, force-stops the process, reopens it offline and verifies one synchronized record after restoring connectivity. RadioDrill disconnects data and Wi-Fi on the origin. It requires a storage receipt over GATT, an upload and server acknowledgement on the gateway and exactly one matching record on the origin. It fails if either emulator cannot perform its role.
+
 ### Virtual SMS delivery reports
+
+The optional direct SMS drill uses synthetic emulator numbers. With the two AVDs above and the backend on port 8080, build both APKs with `-PdirectSms=true` and install them on QA. Run `bash scripts/recovery-drill.sh sms`. Check the receiving Messages inbox separately. A carrier status report and an actual inbox item are different evidence.
 
 For an isolated debug test with two Android emulators, build with `-PdirectSms=true`. Use the virtual E.164 number `+1555521` followed by the recipient emulator's even console port (for example `+15555215584` for port 5584). The debug app converts the reserved virtual number to the console port when running on the Android emulator. Physical phones and release builds retain the original international address. A positive delivery callback is recorded as DELIVERED. Also inspect the recipient emulator's Messages inbox to independently verify receipt. Carrier delivery requires a consenting test contact and an active physical SIM.

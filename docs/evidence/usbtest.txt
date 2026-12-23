@@ -1,0 +1,5 @@
+com.safesphere.app.UiTest:.
+
+Time: 7.742
+
+OK (1 test)

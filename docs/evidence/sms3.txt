@@ -1,0 +1,7 @@
+Running sms
+
+com.safesphere.app.RecoveryDrill:SMS status DELIVERED.
+
+Time: 2.971
+
+OK (1 test)

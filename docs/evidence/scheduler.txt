@@ -1,0 +1,2 @@
+Timer expired and only the primary contact has an inbox item.
+Secondary escalation, acknowledgement, single alert and resolution verified.

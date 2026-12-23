@@ -22,7 +22,7 @@ data class Event(
     val detail: Detail? = null, val texts: List<TextAttempt> = emptyList(),
     val log: List<Entry> = listOf(Entry("Saved on this phone")), val error: String? = null,
     val failed: Boolean = false, val stopped: Boolean = false, val closing: Boolean = false,
-    val targets: List<ContactResponse> = emptyList(), val interval: Int = 120
+    val targets: List<ContactResponse> = emptyList(), val interval: Int = 120, val retries: Int = 0, val retryAt: Long? = null
 ) {
     val state get() = when {
         stopped -> "RESOLVED"
@@ -53,12 +53,14 @@ data class Event(
         return "SafeSphere SOS. I need help. Call me. $location\nAcknowledge in SafeSphere: $code"
     }
 }
-data class LocalTimer(val id: String, val dueAt: Long, val sync: String, val close: String? = null)
+data class LocalTimer(val id: String, val dueAt: Long, val sync: String, val close: String? = null, val graceSeconds: Int = 0) {
+    val deadline get() = dueAt+graceSeconds*1000L
+}
 data class State(
     val people: List<ContactResponse> = emptyList(), val interval: Int = 120,
     val events: List<Event> = emptyList(), val timer: LocalTimer? = null,
     val past: List<Summary> = emptyList(), val inbox: List<Incoming> = emptyList(),
-    val autoSms: Boolean = false, val shareLocation: Boolean = false, val push: Boolean = false
+    val autoSms: Boolean = false, val shareLocation: Boolean = false, val push: Boolean = false, val relay: RelayKeys? = null
 ) {
     fun put(e: Event) = copy(events = (events.filterNot { it.id == e.id } + e).sortedByDescending { it.time })
     fun summaries() = (events.map { Summary(it.id,it.kind,it.state,it.time) } + past)

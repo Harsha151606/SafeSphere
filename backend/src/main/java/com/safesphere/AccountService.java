@@ -16,7 +16,9 @@ class AccountService {
     final JdbcTemplate sql;
     private final BCryptPasswordEncoder encoder;
     private final String dummy;
-    AccountService(Members m,Sessions s,Contacts c,JdbcTemplate db,BCryptPasswordEncoder e) {
+    private final AccessTokens tokens;
+    AccountService(Members m,Sessions s,Contacts c,JdbcTemplate db,BCryptPasswordEncoder e,AccessTokens tokens) {
+        this.tokens=tokens;
         members=m; sessions=s; contacts=c; sql=db; encoder=e; dummy=e.encode(secret());
     }
     String password(String p) {
@@ -41,7 +43,7 @@ class AccountService {
         return issue(m,new Session(),null);
     }
     Tokens issue(Member m,Session s,String recovery) {
-        String access=secret(),refresh=secret();
+        String access=tokens.sign(m.id),refresh=secret();
         s.ownerId=m.id; s.accessHash=digest(access); s.refreshHash=digest(refresh);
         s.accessUntil=now()+900000; s.refreshUntil=now()+2592000000L;
         sessions.save(s);
@@ -85,6 +87,11 @@ class AccountService {
         }
         c.ownerId=user; c.name=r.name().trim(); c.phone=r.phone(); c.priority=r.priority(); c.updatedAt=now();
         audit("save_contact",user); return contacts.save(c).view();
+    }
+    Person verify(long owner,long id,Code code) {
+        lock(owner);
+        var c=one(owner,id);
+        return save(owner,id,new ContactInput(c.name,c.phone,c.priority,code.code(),false));
     }
     void remove(long user,long id) {
         lock(user); Contact c=one(user,id);

@@ -1,44 +1,74 @@
 # Architecture and failure handling
 
 ```mermaid
-flowchart TD
-    Home[Compose dashboard] -->|One tap| Queue[Keystore protected outbox]
-    Timer[Safety timer] -->|Device deadline| Queue
-    Timer -->|Arm or check in| API[Spring Security and REST]
-    Queue -->|Current fix with consent| GPS[Fused location]
-    Queue --> Router[Coroutine and WorkManager]
-    Router -->|UUID and bearer token| API
-    Router -->|No API or usable push| SMS{Automatic SMS allowed?}
-    SMS -->|Yes| SIM[Android SmsManager]
-    SMS -->|No| Compose[User opens SMS app]
-    SIM -->|Sent and delivery reports| Queue
-    API <--> DB[(MySQL and Flyway)]
-    DB --> Scheduler[Timer and escalation scheduler]
-    Scheduler -->|Ordered by priority| Inbox[Paired contact inbox]
-    Scheduler --> Jobs[Notification attempts]
-    Jobs --> FCM[FCM HTTP v1]
-    FCM -->|Generic wake-up| Phone[Trusted contact device]
-    Inbox --> Phone
-    SIM --> Phone
-    Compose --> Phone
-    Phone -->|Inbox or SMS code acknowledgement| API
-    API -->|Acknowledgement stops escalation| Scheduler
+flowchart LR
+  UI[XML NavHost and Material screens] --> VM[Hilt Dashboard]
+  VM --> E[CommunicationEngine]
+  E --> L[LocalEmergencyStore]
+  L --> R[(Room and Android Keystore)]
+  R --> W[WorkManager and reconnect callback]
+  W --> E
+  E --> I[Retrofit InternetSender]
+  I --> API[Spring Security and v1 API]
+  E --> S[SmsSender]
+  S --> SIM[SMS composer or permitted SIM]
+  SIM --> C[Trusted contact]
+  E --> B[RelayClient]
+  B -->|BLE GATT| G[Nearby Room gateway]
+  G -->|Encrypted message| API
+  API --> DB[(MySQL 8)]
+  DB --> T[Timer and escalation scheduler]
+  T --> N[Inbox and optional Firebase]
+  N --> C
+  C -->|Code or authenticated acknowledgement| API
 ```
 
-## Ownership and data
+## Emergency lifecycle
 
-- `Api` receives validated records. The Spring filter authenticates an opaque access token and derives the owner from the session, never from the request body. `AccountService` uses Spring Data JPA for accounts, sessions and contacts. `SafetyService` uses transactional JDBC for the event ledger and outbox. Both use the same data source.
-- `users` owns sessions, contacts, an interval, timers and alerts. Devices belong to sessions. A nullable recipient ID links an explicitly paired contact to an inbox. Contacts are ordered by priority then ID. Removal clears phone, name and association, retaining a tombstone for history.
-- A UUID is both idempotency key and alert ID. The owner row is locked before creation, expiry, escalation and acknowledgement. The alert and a first escalation event are committed together. The unique alert/contact pair prevents repeated escalation to the same contact. An alert has at most one location and acknowledgement. The interval is copied at creation. The server uses current contact order at each escalation. The handset snapshots its list at activation and rechecks saved numbers locally before an automatic send.
-- A timer and its resulting SOS share a UUID. Both phone and server can notice expiry. A server check-in marks the timer SAFE or CANCELLED. A late check-in resolves an already expired alert. No call monitoring or inference from missed calls exists.
-- FCM jobs have a database lease and up to three normal submission attempts. A provider response may be lost after sending, so transport retries cannot guarantee exactly-once device notifications. Acknowledgement and server alert creation are separate atomic operations. Outbound messages already in flight cannot be recalled.
-- The phone stores encrypted, account-specific state and tokens using AES-GCM with [Android Keystore](https://developer.android.com/privacy-and-security/keystore). Work requests contain no coordinates or bearer credentials. One encrypted snapshot is suitable for small personal histories. Large deployments should paginate server history and migrate device history to a bounded encrypted database.
-- The recovery key and rotating session tokens use independent secure random values. Only their SHA-256 digests are persisted server-side. BCrypt cost 12 protects passwords. A recovery reset invalidates existing sessions. A lost recovery key cannot be recovered by email. Email is a login identifier and is not independently verified.
+```mermaid
+sequenceDiagram
+  participant Phone
+  participant Room
+  participant Peer
+  participant Server
+  participant Contact
+  Phone->>Room: Save UUID and eligible contact snapshot
+  Phone->>Phone: Request authorized location
+  alt Online
+    Phone->>Server: Create or retrieve the same UUID
+  else No server response
+    opt Automatic SMS allowed or user opens composer
+      Phone->>Contact: Text with one-time acknowledgement code
+    end
+    opt Relay enabled and devices nearby
+      Phone->>Peer: Signed encrypted packet
+      Peer->>Peer: Verify certificate and persist
+      Peer-->>Phone: Storage receipt only
+      Peer->>Server: Forward with gateway authentication
+      Server-->>Peer: Backend acceptance
+      Peer->>Server: Confirm receipt
+    end
+    Phone->>Server: Retry original UUID on reconnect
+  end
+  Server->>Contact: Escalate to eligible contact
+  Contact->>Server: Acknowledge
+  Server-->>Phone: Status and acknowledgement history
+```
 
-## Safety boundaries
+## Ownership and storage
 
-A local record can survive app restart and lost connectivity. Android may defer WorkManager under power restrictions, force-stop or network loss. The server independently monitors timers only after registration succeeds. When offline, a check-in for a synced timer or alert is queued, and server escalation can continue. An offline phone cannot observe remote acknowledgements or another device's contact changes. Keep one sending phone per account for controlled trials.
+The filter checks a session digest, expiry, JWT signature, subject, audience and issuer. A previous opaque access value remains usable only for its existing short-lived session. Rotation replaces both token digests. Logout or password reset removes sessions and their relay enrollments. Pair codes demonstrate consent from the second account. Phone ownership is unverified.
 
-A one-shot fix races the Android location providers and fused location service with an eight-second budget and up to 30 seconds of cached age. With consent, missing fixes are retried during the first two minutes, and a newly obtained point can fill an existing alert without changing its UUID. A default-network callback triggers immediate queue processing when a route returns, alongside persistent WorkManager retries. The location may be absent for permission denial, unavailable Play Services, background expiry or no fix. An alert still proceeds. Coordinates go only to the API and intended recipients in SMS or the paired inbox. A maps URL exposes coordinates to the maps provider if opened. FCM carries no identity or coordinates.
+Room indexes owner, installation, alert UUID, time, synchronization state and retry estimates. Keystore AES-GCM encrypts each event including contact snapshots, coordinates, text codes and responses. Channel transitions and scheduling metadata are readable by the app's private database. Encrypted preferences hold the session, preferences, contacts and timer. Import commits events to Room before clearing the legacy snapshot. Deleting app data loses local-only incidents and device keys.
 
-API rate limits are per process. Use shared limits at the edge for multiple replicas, authenticate database TLS, protect backups and credentials, restrict logs and monitor queued and failed alerts. No external security audit, production load testing or regulatory approval is implied.
+The engine guards simultaneous taps, saves locally, and then attempts a location fix and transmission. Missing location does not block an alert indefinitely. Fused and platform providers race within eight seconds, with a maximum cached age of 30 seconds. New authorized foreground samples update the server about every 30 seconds. V2 preserves the latest fix in emergency_locations and older fixes in location_history. Stopping sharing prevents future samples. It cannot withdraw a message or a previously disclosed fix.
+
+The backend serializes emergency creation and timer claims with an owner row lock. One active timer per account escalates after due time plus grace. The device may remind or attempt fallback. An offline timer cannot be monitored by the server until confirmed. WorkManager timing is approximate. Connectivity restoration bypasses existing exponential retry delays. Force-stopped apps need to reopen. A closed pending incident is registered as resolved on reconnect to prevent later relay replay. A cancellation that has not reached the server cannot stop a gateway already en route.
+
+## Bluetooth scope
+
+Foreground, one-hop store-and-forward. A server-issued ECDSA certificate binds a device public key to a random enrollment linked to an authenticated session. Android Keystore signs the envelope. AES-GCM protects the body with a new key wrapped for the server using RSA-OAEP with explicit SHA-256 parameters. No contact names or telephone numbers travel in the relay request. The peer sees timing, message UUID and a pseudonymous certificate. Identifiers may be linkable during the enrollment period.
+
+GATT chunks contain total length and byte offset. The receiver checks the signature, one-hop limit and 15-minute window before queuing ciphertext. The receipt characteristic echoes the UUID after storage. It is a peer claim. Only an authenticated API result confirms server storage. The gateway cannot read another user's emergency. Duplicate UUIDs do not create extra incidents. The server checks authorization again and rejects packets signed by a revoked enrollment. Trust depends on enrollment over authenticated HTTPS in production. This protocol has no independent security review.
+
+Relevant platform references include [BLE permissions](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions), [GATT transfer](https://developer.android.com/develop/connectivity/bluetooth/ble/transfer-ble-data), [Android Keystore](https://developer.android.com/privacy-and-security/keystore) and [Android cryptography](https://developer.android.com/privacy-and-security/cryptography).

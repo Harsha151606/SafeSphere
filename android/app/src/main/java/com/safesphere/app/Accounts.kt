@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.dp
     var seconds by remember(s.interval) { mutableStateOf(s.interval.toString()) }
     Page("Settings") {
         Panel {
+            Line(Icons.Rounded.MyLocation,"Location sharing","GPS status and accuracy") { go("Location") }
+            Line(Icons.Rounded.Settings,"Connection checks","Bluetooth relay and permissions") { go("Diagnostics") }
             Line(Icons.Rounded.AccountCircle,"Your profile","Name, link code and sign out") { go("Profile") }
             Line(Icons.Rounded.Inbox,"Inbox","Review alerts or enter an SMS code") { go("Inbox") }
         }
@@ -108,9 +110,9 @@ import androidx.compose.ui.unit.dp
         }
         Panel {
             Heading("Location sharing")
-            Note("Shows your location here and shares one fix when an alert starts. Background fixes may be unavailable.")
+            Note("Shares your location at activation and updates it while an alert is active and the app is open.")
             Action(if(s.shareLocation) "Stop sharing" else "Allow location") {
-                if(s.shareLocation) { vm.store.change { it.copy(shareLocation=false) }; vm.point=null }
+                if(s.shareLocation) { vm.sharing(false); vm.point=null }
                 else permission(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))
             }
         }
@@ -120,7 +122,7 @@ import androidx.compose.ui.unit.dp
             if(BuildConfig.DIRECT_SMS) {
                 Note("With consent, sends your SOS and available location via your SIM if the server or push route is unavailable. SMS charges may apply. Offline escalation cannot check remote acknowledgements.")
                 Action(if(s.autoSms) "Disable automatic SMS" else "Enable automatic SMS") {
-                    if(s.autoSms) vm.store.change { it.copy(autoSms=false) }
+                    if(s.autoSms) vm.preference { it.copy(autoSms=false) }
                     else permission(arrayOf(Manifest.permission.SEND_SMS))
                 }
             } else Note("Open an alert to send through your SMS app. This build cannot send automatically.")
@@ -139,6 +141,6 @@ import androidx.compose.ui.unit.dp
                 else vm.task("Notifications enabled") { vm.app.registerPush() }
             }
         }
-        Note("Nearby relay is unavailable. SafeSphere uses the internet, supported SMS routes and encrypted local storage.")
+        Note("Enable nearby relay in Connection checks. Both devices must keep SafeSphere open for Bluetooth transfer.")
     }
 }

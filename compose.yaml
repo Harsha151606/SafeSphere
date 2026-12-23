@@ -1,0 +1,43 @@
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root
+      MYSQL_DATABASE: safesphere
+      MYSQL_USER: safesphere
+      MYSQL_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [mysql_root, db_password]
+    volumes: [mysql_data:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL","MYSQL_PWD=$$(cat /run/secrets/db_password) mysql -h127.0.0.1 -usafesphere safesphere -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+  api:
+    build: .
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports: ["127.0.0.1:${SAFE_PORT:-18080}:8080"]
+    volumes: [relay_keys:/opt/safe/keys]
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/safesphere?connectionTimeZone=UTC&sslMode=REQUIRED
+      DB_USER: safesphere
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+    secrets:
+      - source: db_password
+        target: DB_PASSWORD
+      - source: jwt_key
+        target: JWT_SECRET_BASE64
+    restart: unless-stopped
+volumes:
+  mysql_data:
+  relay_keys:
+secrets:
+  mysql_root:
+    file: .local/deploy/mysql_root
+  db_password:
+    file: .local/deploy/db_password
+  jwt_key:
+    file: .local/deploy/jwt_key

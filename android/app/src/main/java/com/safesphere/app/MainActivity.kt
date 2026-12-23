@@ -18,124 +18,90 @@ import androidx.lifecycle.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 
-class MainActivity : ComponentActivity() {
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.activityViewModels
+import androidx.navigation.fragment.findNavController
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+
+@dagger.hilt.android.AndroidEntryPoint
+class MainActivity : FragmentActivity() {
     private val vm by viewModels<Dashboard>()
+    private var ready=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-        setContent { SafeTheme { App(vm) } }
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { (application as Sphere).store }
+            setContentView(R.layout.activity_main)
+            ready=true
+            vm.refresh()
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val relay=vm.app.relay
+                relay.foreground=true
+                relay.start()
+                try { vm.monitor() }
+                finally { relay.foreground=false; relay.stop() }
+            }
+        }
     }
     override fun onResume() {
         super.onResume()
-        vm.refresh()
+        if (ready) vm.refresh()
+    }
+}
+class Screen : Fragment(R.layout.screen) {
+    private val vm by activityViewModels<Dashboard>()
+    override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
+        val nav=findNavController()
+        val page=nav.currentDestination?.label.toString()
+        val selected=arguments?.getString("selected").orEmpty()
+        (view as ComposeView).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                SafeTheme {
+                    App(vm,page,selected) { route,id ->
+                        if (isAdded && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                            val dest=when(route) {
+                                "Home" -> R.id.home
+                                "Contacts" -> R.id.contacts
+                                "Timer" -> R.id.timer
+                                "History" -> R.id.history
+                                "Alert" -> R.id.alert
+                                "Inbox" -> R.id.inbox
+                                "Profile" -> R.id.profile
+                                "Settings" -> R.id.settings
+                                "Diagnostics" -> R.id.diagnostics
+                                "Location" -> R.id.location
+                                else -> null
+                            }
+                            if(dest==null) nav.popBackStack()
+                            else if(dest==R.id.home) nav.popBackStack(R.id.home,false)
+                            else nav.navigate(dest,androidx.core.os.bundleOf("selected" to id),
+                                androidx.navigation.navOptions {
+                                    launchSingleTop=true
+                                    if(route in setOf("Contacts","Timer","History","Settings","Inbox")) popUpTo(R.id.home)
+                                })
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-class Dashboard(application: Application) : AndroidViewModel(application) {
-    val app=application as Sphere
-    val store=app.store
-    val api=app.api
-    var busy by mutableStateOf(false)
-    var message by mutableStateOf("")
-    var code by mutableStateOf("")
-    var codeLabel by mutableStateOf("")
-    var detail by mutableStateOf<Detail?>(null)
-    var point by mutableStateOf<Point?>(null)
-    var online by mutableStateOf(app.online())
-    var battery by mutableIntStateOf(app.battery())
-    var now by mutableLongStateOf(System.currentTimeMillis())
-    var signIn by mutableStateOf(false)
-    private fun reveal(title: String, value: String) { codeLabel=title; code=value }
-    fun task(done: String = "", block: suspend () -> Unit) {
-        if (busy) { message="Please wait for the previous change"; return }
-        busy=true
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) { app.serial.withLock { block() } }
-                if (done.isNotEmpty()) message=done
-            } catch (x: Exception) {
-                message=problem(x)
-                if (x is ApiError && x.status==401 && store.owner!=null) signIn=true
-            } finally { busy=false }
-        }
-    }
-    fun refresh() {
-        if (store.owner==null || busy) return
-        app.schedule()
-        if (app.online()) task { app.refresh() }
-    }
-    fun gps() {
-        viewModelScope.launch {
-            point=app.position()
-            if (point==null) message="No location fix. Check permission and location services."
-        }
-    }
-    fun auth(mode: String,email: String,password: String,name: String,reset: String) = task {
-        val form=mapOf("email" to email.trim(),"password" to password)
-        if (mode=="Reset") {
-            val recovery=api.reset(form+("code" to reset.trim())).runCall()
-            reveal("Password changed. Save your new recovery key before signing in.",recovery.code)
-        } else {
-            val t=if (mode=="Register") api.register(form+("name" to name.trim())).runCall() else api.login(form).runCall()
-            if (store.owner!=null && store.owner!=t.profile.id) error("Sign back into the same account")
-            store.login(t)
-            signIn=false
-            t.recovery?.let { reveal("Save this recovery key privately. It is shown once and is required for password reset.",it) }
-            app.schedule()
-            app.refresh()
-        }
-    }
-    fun logout()=task {
-        require(store.state.value.timer==null && store.state.value.events.none { it.active || it.closing }) {
-            "Close your active timer and SOS alerts before signing out"
-        }
-        try { api.logout().runCall() } catch (x: ApiError) { if(x.status!=401) throw x }
-        if (app.firebase) com.google.firebase.messaging.FirebaseMessaging.getInstance().isAutoInitEnabled=false
-        store.change { it.copy(push=false,autoSms=false,shareLocation=false) }
-        store.login(null)
-        detail=null; point=null; signIn=false
-    }
-    fun sos(): String {
-        val id=app.newEvent()
-        app.scope.launch { app.pump() }
-        return id
-    }
-    fun inspect(id: String) {
-        if (!app.online()) return
-        task {
-            val d=api.alert(id).runCall()
-            detail=d
-            store.update(id) { it.copy(detail=d,error=null) }
-        }
-    }
-    fun compose(context: Context,event: Event,c: ContactResponse) {
-        val text=TextAttempt(c.id)
-        val intent=Intent(Intent.ACTION_SENDTO,Uri.fromParts("smsto",c.phone,null))
-            .putExtra("sms_body",event.message(text.code))
-        try {
-            context.startActivity(intent)
-            store.update(event.id) { it.text(text.advance("COMPOSER_OPENED")) }
-            app.schedule()
-        } catch (_: ActivityNotFoundException) { message="No SMS app installed" }
-    }
-    fun pair()=task { reveal("Share this single-use code with someone who wants to add you. Expires in ten minutes.",api.pair().runCall().code) }
-    fun acknowledge(code: String)=task("Acknowledgement recorded") { api.smsAck(Code(code.trim())).runCall() }
-}
-
-@Composable fun App(vm: Dashboard) {
+@Composable fun App(vm: Dashboard,page: String,selected: String,navigate: (String,String)->Unit) {
     val tokens by vm.store.session.collectAsState()
     val s by vm.store.state.collectAsState()
-    var splash by rememberSaveable { mutableStateOf(true) }
-    var page by rememberSaveable(tokens?.profile?.id) { mutableStateOf("Home") }
-    var selected by rememberSaveable { mutableStateOf("") }
-    var back by rememberSaveable { mutableStateOf("Home") }
+    var splash by rememberSaveable { mutableStateOf(page=="Home") }
     val snack=remember { SnackbarHostState() }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         when {
             result.containsKey(Manifest.permission.SEND_SMS) -> {
                 val allow = result[Manifest.permission.SEND_SMS]==true
-                vm.store.change { it.copy(autoSms=allow) }
+                vm.preference { it.copy(autoSms=allow) }
                 if (!allow) vm.message="SMS denied. You can still open your text app manually."
             }
             result.containsKey(Manifest.permission.POST_NOTIFICATIONS) -> {
@@ -144,32 +110,30 @@ class Dashboard(application: Application) : AndroidViewModel(application) {
             }
             else -> {
                 val allow=result.values.any { it }
-                vm.store.change { it.copy(shareLocation=allow) }
-                if (allow) vm.gps() else vm.message="Location permission denied. SOS remains available."
+                vm.sharing(allow)
+                if (!allow) vm.message="Location permission denied. SOS remains available."
             }
         }
     }
-    fun go(name: String) { page=name }
+    fun go(name: String) { navigate(name,"") }
     fun show(id: String) {
-        back=page
-        selected=id
-        page="Alert"
         vm.detail=null
+        navigate("Alert",id)
         if (vm.store.event(id)?.state !in listOf("PENDING","FAILED")) vm.inspect(id)
     }
-    fun previous() { if (page=="Alert") page=back else page="Home" }
-    BackHandler(page!="Home" && tokens!=null) { previous() }
+    fun previous() { navigate("Back","") }
+    LaunchedEffect(tokens) { if(tokens==null && page!="Home") go("Home") }
     LaunchedEffect(Unit) { delay(650); splash=false }
     LaunchedEffect(vm.message) {
         if (vm.message.isNotBlank()) { snack.showSnackbar(vm.message); vm.message="" }
     }
     LaunchedEffect(tokens?.profile?.id) {
-        if (tokens!=null && s.shareLocation) vm.gps()
+        if (page=="Home" && tokens!=null && s.shareLocation) vm.gps()
         while (tokens!=null) {
             vm.now=System.currentTimeMillis()
             vm.online=vm.app.online(); vm.battery=vm.app.battery()
             val timer=vm.store.state.value.timer
-            if (timer!=null && timer.dueAt<=vm.now && timer.close==null) vm.app.scope.launch { vm.app.pump() }
+            if (timer!=null && timer.deadline<=vm.now && timer.close==null) vm.app.scope.launch { vm.app.pump() }
             delay(1000)
         }
     }

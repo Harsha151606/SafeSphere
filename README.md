@@ -1,7 +1,7 @@
 # SafeSphere
-**Intelligent Emergency Response and Personal Safety System**
+**Intelligent Offline-Resilient Multi-Channel Emergency Communication and Personal Safety System**
 
-An Android client, Java 17 Spring Boot API and MySQL database. The original input was a troubleshooting note and a Kotlin helper. The runnable projects are in `android/` and `backend/`. The new sender keeps the original package and checks, with per-recipient callbacks and a persistent outbox. The historical patch is archived under `docs/original/`.
+An Android client, Java 17 Spring Boot API and MySQL database. The existing `android/` and `backend/` projects compile the packet format from `shared/`. Keep all three folders together. See the [installation guide](docs/INSTALL.md), [implementation checklist](docs/CHECKLIST.md) and [test results](docs/RESULTS.md).
 
 **Use only for supervised testing until validated on your devices and providers.** SafeSphere does not call emergency services. A server receipt, push provider acceptance or SMS send request does not prove a person has received or acted on an alert.
 
@@ -46,7 +46,7 @@ CREATE USER 'safesphere'@'localhost' IDENTIFIED BY RANDOM PASSWORD;
 GRANT ALL ON safesphere.* TO 'safesphere'@'localhost';
 ```
 
-Keep the generated password private. Match the account host to the actual API host. Copy `.env.example` to `.env`, set `DB_PASSWORD` and adapt the JDBC URL. The example requires TLS on MySQL. Use `sslMode=VERIFY_IDENTITY` and a trusted certificate for remote databases. From the project root:
+Keep the generated password private. Match the account host to the actual API host. Copy `.env.example` to `.env`, set `DB_PASSWORD`, provide `JWT_SECRET_BASE64` and `RELAY_KEY_DIR` and adapt the JDBC URL. The example requires TLS on MySQL. Use `sslMode=VERIFY_IDENTITY` and a trusted certificate for remote databases. From the project root:
 
 ```sh
 chmod 600 .env
@@ -59,7 +59,7 @@ cd backend
 java -jar build/libs/safesphere-api-1.0.0.jar
 ```
 
-The API uses [Flyway V1](backend/src/main/resources/db/migration/V1__safety.sql) automatically and validates JPA mappings at startup. Add new versioned migrations for deployed systems. The development launcher always disables Firebase. Use the environment-based command above to enable it.
+The API applies [Flyway migrations V1–V3](backend/src/main/resources/db/migration) automatically and validates JPA mappings at startup. Add new versioned migrations for deployed systems. The development launcher always disables Firebase. Use the environment-based command above to enable it.
 
 For a physical device on USB, enable debugging and use `adb -s SERIAL reverse tcp:8080 tcp:8080`, then build from `android/` with `./gradlew :app:assembleDebug -PapiUrl=http://127.0.0.1:8080/`. Install using `adb -s SERIAL install -r app/build/outputs/apk/debug/app-debug.apk`. Only the debug build permits HTTP on emulator or loopback addresses. Use a private test network and synthetic data during development.
 
@@ -69,7 +69,7 @@ For remote access, configure an HTTPS reverse proxy with a trusted certificate, 
 
 - **Default** builds contain no SEND_SMS permission. Open the SMS composer from an active alert and confirm manually. SafeSphere can only observe that the composer opened.
 - **Opt-in** builds add `-PdirectSms=true` to the Android Gradle invocation. Automatic SMS also needs explicit Settings consent, runtime permission, compatible SMS service, a configured SIM and valid contacts. See [notifications and Firebase](docs/NOTIFICATIONS.md) before using it.
-- **Paired contacts** have an in-app inbox even without Firebase. Without FCM they must check it manually. An unpaired contact needs a working SMS route. Nearby relay is reserved for future work.
+- **Paired contacts** have an in-app inbox even without Firebase. Without FCM they must check it manually. An unpaired contact needs a working SMS route. For a Bluetooth relay, open Settings → Connection checks on both devices, enable relay online and keep both apps open. See the [relay guide](docs/INSTALL.md).
 - The [API reference](docs/API.md), [architecture diagram](docs/ARCHITECTURE.md), [test guide](docs/TESTING.md), and [completion checklist](docs/CHECKLIST.md) describe the implementation and its limits.
 
 Do not share `.local/`, `.env`, device data, recovery codes, signing keys or Firebase credentials. Back up the database securely, define retention and erasure policies, set trusted proxy limits, and review platform and privacy requirements before deployment.

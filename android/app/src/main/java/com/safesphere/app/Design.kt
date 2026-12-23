@@ -30,7 +30,7 @@ val Peach=Color(0xffffe4e5)
 val Gold=Color(0xff835300)
 val Round=RoundedCornerShape(22.dp)
 fun stamp(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(time))
-fun Point.label() = String.format(Locale.US,"%.5f, %.5f",latitude,longitude)
+fun Point.label() = String.format(Locale.US,"%.5f, %.5f",latitude,longitude) + (accuracy?.let { " ±${it.toInt()} m" } ?: "")
 fun String.nice()=replace('_',' ').lowercase().replaceFirstChar { it.uppercase() }
 
 @Composable fun SafeTheme(content: @Composable () -> Unit) {

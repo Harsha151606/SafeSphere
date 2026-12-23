@@ -58,7 +58,7 @@ class Dispatch {
     }
     @Scheduled(fixedDelayString="${safe.poll-ms:5000}")
     void tick() {
-        due("SELECT owner_id,id FROM safety_timers WHERE state='ARMED' AND due_at<=?",service::expire);
+        due("SELECT owner_id,id FROM safety_timers WHERE state='ARMED' AND due_at+grace_seconds*1000<=?",service::expire);
         due("SELECT owner_id,id FROM emergency_alerts WHERE state='SUBMITTED' AND next_at<=?",service::escalate);
     }
     record Job(long id,String alert,String token,int tries) {}

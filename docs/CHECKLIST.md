@@ -1,31 +1,35 @@
-# Feature and verification checklist
+# SafeSphere implementation checklist
 
-The supplied folder and adjacent ZIP held a standalone SMS sender and patch notes. There was no full Android Studio project, Spring source or MySQL schema to upgrade. Both applications were added to the supplied directory. The original two files are preserved for reference outside the active source sets. No existing production database was touched.
+The [audit](AUDIT.md) describes the starting checkpoint and plan. Each check below is scoped to the evidence in [results](RESULTS.md). Unchecked items require separate verification.
 
-## Tested locally
-
-| Status | Area | Evidence |
+| Phase | Implementation | Verification |
 |---|---|---|
-| Passed | Spring Boot 3.5.16, Java 17, Gradle 8.11.1 | Executable JAR built, loopback health returned up, independent startup script check passed |
-| Passed | MySQL 8.0.46 and Flyway | Isolated MySQL schema, migration, JPA validation, eight backend tests passed. The same eight also passed on H2 |
-| Passed | Authentication, sessions, recovery and logout | Server tests include invalid credentials, rotation replay, recovery reuse and revocation |
-| Passed | Trusted contacts, location, ownership, timers and acknowledgement | Service tests, real Android client requests, isolated persistence |
-| Passed | Idempotency, retry and escalation | Four concurrent submissions produced one alert. Real timer drill reached primary, then secondary, then stopped on acknowledgement |
-| Passed | Android build and lint | Default debug and opt-in direct debug APKs compiled. Unsigned release compiled with an example HTTPS origin. Debug lint reported no issues |
-| Passed | Permission separation | Manifest inspection showed SEND_SMS only in the opt-in APK |
-| Passed | Five local Android tests | Routing gates, queue, SMS state transitions, priority and token refresh |
-| Passed | Four device tests, API 37 emulator | Compose happy path, live server round trip, encrypted restoration, airplane mode/reconnection, injected GPS, simulated SMS failures and acknowledgement |
-| Passed with simulations | Notification tracking | Simulated handset callbacks and mock FCM provider acceptance, retry and opt-out. No real emergency messages were sent |
+| 0–1 | Source checkpoint, cold database backup, SQL dump, architecture and table audit | Inspected project and isolated QA schema |
+| 2 | Backward compatible REST, DTOs, validation, OpenAPI, session-bound JWTs and Flyway | H2 and MySQL controller, persistence and security tests |
+| 3–4 | Hilt ViewModel, Material theme, XML navigation, existing Compose screens, account and contacts | Emulator registration, refresh, profile, contact CRUD and paired authorization |
+| 5–6 | SOS, activation guard, authorized location and Retrofit submission | Unit, injected GPS, UI, API update and resolution tests |
+| 7–8 | Encrypted event bodies in Room, attempt history, WorkManager and network callback | Legacy migration, offline force-stop and same UUID synchronized |
+| 9–10 | SMS composer, optional automatic route, callbacks, acknowledgement history | Synthetic failures, unknown result, OS delivery report and backend SMS code. Inbox receipt open |
+| 11–12 | Configurable grace, check-in, cancellation, reminders, scheduler and contact escalation | Concurrent expiry and live timed escalation. Reminder display open |
+| 13 | One-hop GATT, authenticated enrollment, encrypted packet, queue, expiry and receipt | Two-emulator radio drill, server-side ownership, malformed, replay and expiry cases |
+| 14–15 | Revocation, ownership, validated inputs, deduplication, cancellation before upload | Backend tests, local UI, process restart, Android lint |
+| 16 | XML device screens, deployment, guides, packaged APKs | USB loopback UI test, emulator suite and Docker smoke test |
 
-## Implemented with remaining verification
+## Verified in this environment
 
-- [x] Splash, login, registration, recovery, profile, dashboard, contacts, timer, settings, history, inbox and alert details. The SOS details screen confirms activation immediately after the tap.
-- [x] Server audit events, per-account database authorization, token storage, optional Firebase registration, SMS composer, direct SMS variant and retry queue.
-- [ ] Manually verify every screen and accessibility setting across physical devices, fonts and sizes. The automated UI test covers a selected path.
-- [ ] Validate actual carrier submission and positive delivery reports, SIM selection and denied permission behavior on the target phones. The original real-world SMS failure cannot be reproduced from a helper alone.
-- [ ] Configure and verify real Firebase credentials, push reception, token rotation and notification permission on target devices.
-- [ ] Validate background timing, reboot behavior, battery restrictions, location accuracy, connectivity transitions and reliability in the intended operating environment.
-- [ ] Supply a trusted HTTPS deployment, private release signing credentials, applicable SMS distribution approval, monitoring, backups, privacy/retention controls and security review. The unsigned example build is for compilation verification.
-- [ ] Nearby-device relay is future work, explicitly unavailable in the UI. No call monitoring or automated dispatch to emergency services is included.
+- [x] Run the existing Spring Boot API with MySQL, preserving the previous data.
+- [x] Build Android and test default and USB configurations on the emulator.
+- [x] Store an alert before sending, survive an offline process restart, synchronize once and record server state.
+- [x] Verify a GPS sample reaches MySQL and a newer point replaces the prior fix without losing history.
+- [x] Test peer storage, gateway upload and server acknowledgement as separate events.
+- [x] Exercise timer claims, two contact priorities and acknowledgement.
+- [x] Start the API and a separate MySQL instance with Docker Compose.
 
-**Readiness:** suitable for controlled local integration testing. Real-world emergency delivery and response times have not been certified. See [testing](TESTING.md) for the verification procedure.
+## Open acceptance checks
+
+- [ ] Reinstall on an authorized physical phone and confirm the current APK's SMS in a consenting recipient's inbox. The prior phone trial covered another build.
+- [ ] Complete the Bluetooth drill on two compatible physical phones and measure foreground range and battery behavior.
+- [ ] Check reminder display, repeated foreground GPS updates, permission revocation and power restrictions on target devices.
+- [ ] Configure real Firebase credentials and verify push receipt. Test push provider responses currently use a mock.
+- [ ] Review release signing, TLS, deployment secrets, retention, SMS distribution eligibility and the relay protocol before production use. No release signing, public hosting or external repository publication was performed.
+- [ ] If every screen must use only native XML widgets, the original Compose forms still need conversion. XML currently hosts navigation and screens, with native XML diagnostics and location layouts.

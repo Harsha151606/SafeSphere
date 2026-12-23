@@ -1,0 +1,14 @@
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/safety"
+    app:startDestination="@id/home">
+    <fragment android:id="@+id/home" android:label="Home" android:name="com.safesphere.app.Screen"/>
+    <fragment android:id="@+id/contacts" android:label="Contacts" android:name="com.safesphere.app.Screen"/>
+    <fragment android:id="@+id/timer" android:label="Timer" android:name="com.safesphere.app.Screen"/>
+    <fragment android:id="@+id/history" android:label="History" android:name="com.safesphere.app.Screen"/>
+    <fragment android:id="@+id/alert" android:label="Alert" android:name="com.safesphere.app.Screen"/>
+    <fragment android:id="@+id/inbox" android:label="Inbox" android:name="com.safesphere.app.Screen"/>
+    <fragment android:id="@+id/profile" android:label="Profile" android:name="com.safesphere.app.Screen"/>
+    <fragment android:id="@+id/settings" android:label="Settings" android:name="com.safesphere.app.Screen"/>
+    <fragment android:id="@+id/diagnostics" android:label="Diagnostics" android:name="com.safesphere.app.DevicePage"/>
+    <fragment android:id="@+id/location" android:label="Location" android:name="com.safesphere.app.DevicePage"/>
+</navigation>

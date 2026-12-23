@@ -17,7 +17,10 @@ class UiTest {
 
     @Test fun registerSosAndResolve() {
         val app=ui.activity.application as Sphere
-        check(app.store.owner==null && !app.firebase && !BuildConfig.DIRECT_SMS && BuildConfig.API_URL=="http://10.0.2.2:8080/")
+        val usb=androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("usb")=="true"
+        check(app.store.owner==null && !app.firebase && android.os.Build.HARDWARE in listOf("ranchu","goldfish"))
+        check(if(usb) BuildConfig.DIRECT_SMS && BuildConfig.API_URL=="http://127.0.0.1:8080/"
+              else !BuildConfig.DIRECT_SMS && BuildConfig.API_URL=="http://10.0.2.2:8080/")
         click("Create a new account")
         val fields=ui.onAllNodes(hasSetTextAction())
         fields[0].performTextInput("Simulator")
@@ -29,12 +32,21 @@ class UiTest {
         waitFor("SOS")
         ui.onNodeWithText("SOS").performClick()
         waitFor("Submitted")
+        ui.runOnIdle {
+            val vm=androidx.lifecycle.ViewModelProvider(ui.activity)[Dashboard::class.java]
+            check(vm.store.state.value.events.single().detail!=null)
+            check(vm.app===app)
+        }
         click("I'm safe · stop escalation")
         ui.onNodeWithText("I'm safe").performClick()
         waitFor("Resolved")
         ui.onNodeWithText("Timer").performClick()
         waitFor("Safety timer")
         ui.onNodeWithText("Settings").performClick()
+        click("Connection checks")
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.change))
+            .check(androidx.test.espresso.assertion.ViewAssertions.matches(androidx.test.espresso.matcher.ViewMatchers.isDisplayed()))
+        androidx.test.espresso.Espresso.pressBack()
         click("Your profile")
         click("Sign out")
         ui.onAllNodesWithText("Sign out").onLast().performClick()

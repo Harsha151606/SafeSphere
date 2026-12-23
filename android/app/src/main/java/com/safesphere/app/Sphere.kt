@@ -22,10 +22,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 
+@dagger.hilt.android.HiltAndroidApp
 class Sphere : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val store by lazy { Vault(this) }
     val api by lazy { apiFor(BuildConfig.API_URL, { store.session.value }, store::login) }
+    val relay by lazy { RelayClient(this) }
+    private val engine by lazy { CommunicationEngine(this) }
     val serial = Mutex()
     val firebase get() = FirebaseApp.getApps(this).isNotEmpty()
     private val network get() = getSystemService(ConnectivityManager::class.java)
@@ -90,7 +93,7 @@ class Sphere : Application() {
                     manager.requestLocationUpdates(provider, 1000L, 0f, listener, Looper.getMainLooper())
                 } catch (_: SecurityException) { } catch (_: IllegalArgumentException) { }
             }
-            withTimeoutOrNull(8000) { fixes.receive().let { Point(it.latitude,it.longitude,it.time) } }
+            withTimeoutOrNull(8000) { fixes.receive().let { Point(it.latitude,it.longitude,it.time,it.accuracy.toDouble().takeIf { _ -> it.hasAccuracy() }) } }
         } finally {
             token.cancel()
             fused.cancel()
@@ -101,40 +104,43 @@ class Sphere : Application() {
 
     fun schedule(connected: Boolean = false) {
         val builder = OneTimeWorkRequestBuilder<SafetyWork>()
-            .setBackoffCriteria(BackoffPolicy.LINEAR,15,TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,15,TimeUnit.SECONDS)
         if (connected) builder.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
         WorkManager.getInstance(this).enqueueUniqueWork(if (connected) "online" else "outbox", ExistingWorkPolicy.KEEP,builder.build())
     }
     fun scheduleTimer(timer: LocalTimer) {
+        val now=System.currentTimeMillis()
+        if(timer.dueAt>now) WorkManager.getInstance(this).enqueueUniqueWork("remind-${timer.id}",ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<ReminderWork>().setInputData(workDataOf("id" to timer.id))
+                .setInitialDelay((timer.dueAt-now-30000).coerceAtLeast(0),TimeUnit.MILLISECONDS).build())
         WorkManager.getInstance(this).enqueueUniqueWork("timer-${timer.id}",ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<SafetyWork>().setInitialDelay((timer.dueAt-System.currentTimeMillis()).coerceAtLeast(0),
+            OneTimeWorkRequestBuilder<SafetyWork>().setInitialDelay((timer.deadline-System.currentTimeMillis()).coerceAtLeast(0),
                 TimeUnit.MILLISECONDS).build())
     }
     fun newEvent(id: String = UUID.randomUUID().toString(), kind: String = "SOS", at: Long = System.currentTimeMillis()): String {
-        store.change { s ->
-            if (s.events.any { it.id==id }) s else s.put(Event(id,kind,at,targets=s.people,interval=s.interval))
-        }
+        engine.save(Event(id,kind,at))
         // A new SOS must not wait behind the previous alert's WorkManager backoff.
         WorkManager.getInstance(this).enqueueUniqueWork("start-$id",ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<SafetyWork>().setInputData(workDataOf("initial" to true)).build())
         schedule(true)
         return id
     }
-    suspend fun arm(minutes: Int) {
+    suspend fun arm(minutes: Int, graceSeconds: Int=0) {
+        require(graceSeconds in 0..900)
         require(minutes in 1..1440) { "Choose between 1 and 1,440 minutes" }
         val timer = LocalTimer(UUID.randomUUID().toString(),System.currentTimeMillis()+minutes*60000L,
-            if (online()) "SYNCING" else "ON DEVICE")
+            if (online()) "SYNCING" else "ON DEVICE",graceSeconds=graceSeconds)
         store.change { it.copy(timer=timer) }
         scheduleTimer(timer)
         if (timer.sync=="ON DEVICE") schedule(true)
         if (timer.sync=="SYNCING") {
             try {
-                val response=api.arm(TimerState(timer.id,timer.dueAt,"ARMED")).runCall()
+                val response=api.arm(TimerState(timer.id,timer.dueAt,"ARMED",timer.graceSeconds)).runCall()
                 store.change { it.copy(timer=timer.copy(sync=if (response.state=="ARMED") "ON SERVER" else response.state)) }
             } catch (x: Exception) {
                 if (x is ApiError && x.status==409) {
                     val other=api.timers().runCall().firstOrNull()
-                    store.change { it.copy(timer=other?.let { t -> LocalTimer(t.id,t.dueAt,"ON SERVER") }) }
+                    store.change { it.copy(timer=other?.let { t -> LocalTimer(t.id,t.dueAt,"ON SERVER",graceSeconds=t.graceSeconds) }) }
                     store.state.value.timer?.let(::scheduleTimer)
                 } else {
                     store.change { it.copy(timer=timer.copy(sync="SERVER UNCONFIRMED")) }
@@ -146,6 +152,7 @@ class Sphere : Application() {
     }
     fun cancel(state: String) {
         val t = store.state.value.timer ?: return
+        getSystemService(NotificationManager::class.java).cancel(101)
         if (t.sync=="ON DEVICE") store.change { it.copy(timer=null) }
         else {
             store.change { it.copy(timer=t.copy(close=state)) }
@@ -161,13 +168,13 @@ class Sphere : Application() {
     private fun syncTimer(t: LocalTimer) {
         if (t.dueAt<=System.currentTimeMillis()+2000 || t.close!=null || t.sync=="ON SERVER" || !online()) return
         store.change { it.copy(timer=t.copy(sync="SERVER UNCONFIRMED")) }
-        val remote=try { api.arm(TimerState(t.id,t.dueAt,"ARMED")).runCall() }
+        val remote=try { api.arm(TimerState(t.id,t.dueAt,"ARMED",t.graceSeconds)).runCall() }
             catch (ex:ApiError) {
                 if (ex.status!=409) throw ex
                 api.timers().runCall().firstOrNull() ?: throw ex
             }
         val next=when(remote.state) {
-            "ARMED" -> LocalTimer(remote.id,remote.dueAt,"ON SERVER")
+            "ARMED" -> LocalTimer(remote.id,remote.dueAt,"ON SERVER",graceSeconds=remote.graceSeconds)
             "EXPIRED" -> t.copy(sync="ON SERVER")
             else -> null
         }
@@ -176,7 +183,7 @@ class Sphere : Application() {
     }
     private fun expire(t: LocalTimer) {
         if (t.close!=null) { closeTimer(t); return }
-        if (t.dueAt>System.currentTimeMillis()) return
+        if (t.deadline>System.currentTimeMillis()) return
         if (t.sync!="ON DEVICE" && online()) {
             val remote=runCatching { api.timer(t.id).runCall() }.getOrNull()
             if (remote?.state in listOf("SAFE","CANCELLED")) {
@@ -191,19 +198,18 @@ class Sphere : Application() {
         val e=store.event(id)
         if (e!=null) store.update(id) { it.copy(closing=true).note("Safe check-in pending") }
         schedule()
-        val result = try { api.resolve(id).runCall() } catch (ex: ApiError) {
-            if (ex.status!=404 || e==null || e.detail!=null) throw ex
-            null
-        }
+        val result=if(e!=null && e.detail==null)
+            api.closeLocal(id,mapOf("state" to "RESOLVED","kind" to e.kind,"occurredAt" to e.time)).runCall()
+        else api.resolve(id).runCall()
         store.update(id) { it.copy(closing=false,stopped=true,detail=result,error=null).note("Closed by you") }
-        if (result!=null) store.change { s -> s.copy(past=s.past.map { if(it.id==id) result.alert else it }) }
+        store.change { s -> s.copy(past=s.past.map { if(it.id==id) result.alert else it }) }
     }
     suspend fun pump(): Boolean = serial.withLock {
         if (store.owner==null) return@withLock false
-        var retry=false
+        var retry=try { relay.flush() } catch (_: Exception) { true }
         store.state.value.timer?.let {
             try {
-                if(it.close==null && it.dueAt>System.currentTimeMillis()) {
+                if(it.close==null && it.deadline>System.currentTimeMillis()) {
                     syncTimer(it)
                     if (store.state.value.timer?.sync!="ON SERVER") retry=true
                 } else expire(it)
@@ -215,7 +221,7 @@ class Sphere : Application() {
                 try { resolve(e.id) } catch (_: Exception) { retry=true }
                 continue
             }
-            if (!e.active && e.texts.none { !it.synced } || e.stopped) continue
+            if (!e.active && e.texts.none { !it.synced && it.state!="CREATED" }) continue
             val watch = now-e.time < maxOf(3600000L,(e.targets.size+1)*e.interval*1000L)
             if (!watch && e.detail!=null && e.texts.none { !it.synced }) continue
             try { route(e.id) } catch (_: Exception) { retry=true }
@@ -231,52 +237,12 @@ class Sphere : Application() {
         val lastLocationAttempt = e.log.lastOrNull { it.entry.startsWith("Location") }?.createdAt
         val retryLocation = lastLocationAttempt == null ||
             (now - e.time < 120000L && now - lastLocationAttempt >= 30000L)
-        if (e.point == null && e.detail?.location == null && store.state.value.shareLocation && retryLocation) {
+        if (e.active && e.point == null && e.detail?.location == null && store.state.value.shareLocation && retryLocation) {
             val p=position()
-            store.update(id) { it.copy(point=p).note(if(p==null) "Location unavailable or disabled" else "Location attached") }
+            store.update(id) { it.copy(point=p.takeIf { store.state.value.shareLocation }).note(if(p==null) "Location unavailable or disabled" else "Location attached") }
             e=store.event(id) ?: return
         }
-        var reached=false
-        if (online()) {
-            try {
-                if (e.detail==null) store.update(id) { it.note("Submitting to server") }
-                val detail=if(e.detail==null || e.point!=null && e.detail?.location==null) api.submit(CreateAlert(e.id,e.kind,e.time,e.point)).runCall()
-                    else api.alert(id).runCall()
-                store.update(id) { it.copy(detail=detail,error=null,failed=false).let { updated ->
-                    if (e.detail==null) updated.note("Submitted to server") else updated
-                } }
-                reached=true
-            } catch(x: Exception) {
-                val reason=problem(x)
-                store.update(id) { it.copy(error=reason,failed=x is ApiError && x.status in 400..499 && x.status!=429)
-                    .note("REST · $reason") }
-                if (x is ApiError && x.status==409 && e.kind=="TIMER") {
-                    val t=runCatching { api.timer(id).runCall() }.getOrNull()
-                    if (t?.state in listOf("SAFE","CANCELLED")) store.update(id) { it.copy(stopped=true) }
-                    return
-                }
-            }
-        } else store.update(id) { it.copy(error="Offline · waiting for network").note("REST unavailable") }
-        val current = store.event(id) ?: return
-        val eligible=current.eligible(System.currentTimeMillis(),reached)
-        val blocked=SmsAlertSender.blocked(this,store.state.value.autoSms)
-        if (eligible.isNotEmpty() && blocked!=null) store.update(id) { it.note(blocked) }
-        if (blocked==null) for(c in eligible) {
-            if (store.state.value.people.none { it.id==c.id && it.phone==c.phone }) continue
-            val attempt=current.texts.find { it.contactId==c.id && it.state=="CREATED" } ?: TextAttempt(c.id)
-            store.update(id) { it.text(attempt) }
-            SmsAlertSender.send(this,current,c,attempt)
-        }
-        if (reached) for (text in store.event(id)?.texts.orEmpty().filter { !it.synced && it.state!="CREATED" }) {
-            try {
-                val detail=api.sms(id,SmsUpdate(text.contactId,text.hash(),text.state)).runCall()
-                store.update(id) { saved -> saved.copy(detail=detail,texts=saved.texts.map {
-                    if (it==text) it.copy(synced=true) else it
-                }) }
-            } catch (x: Exception) {
-                store.update(id) { it.note("SMS sync · ${problem(x)}") }
-            }
-        }
+        engine.send(e)
     }
     fun refresh() {
         val contacts=api.contacts().runCall()
@@ -289,7 +255,7 @@ class Sphere : Application() {
             api.timer(local.id).runCall().state in listOf("SAFE","CANCELLED") else false
         store.change { old ->
             val active=if(closed) null else if(old.timer?.sync=="ON DEVICE" || old.timer?.close!=null) old.timer
-                else timer?.let { LocalTimer(it.id,it.dueAt,"ON SERVER") } ?: old.timer
+                else timer?.let { LocalTimer(it.id,it.dueAt,"ON SERVER",graceSeconds=it.graceSeconds) } ?: old.timer
             old.copy(people=contacts,interval=seconds,past=history,inbox=inbox,timer=active)
         }
         store.state.value.timer?.let(::scheduleTimer)
@@ -301,6 +267,23 @@ class Sphere : Application() {
         api.device(mapOf("token" to token)).runCall()
         messaging.isAutoInitEnabled=true
         store.change { it.copy(push=true) }
+    }
+}
+class ReminderWork(context: Context, params: WorkerParameters) : CoroutineWorker(context,params) {
+    @android.annotation.SuppressLint("MissingPermission")
+    override suspend fun doWork()=withContext(Dispatchers.IO) {
+        val app=applicationContext as Sphere
+        val timer=app.store.state.value.timer ?: return@withContext Result.success()
+        if(timer.id==inputData.getString("id") && timer.close==null && timer.deadline>System.currentTimeMillis() &&
+            (Build.VERSION.SDK_INT<33 || app.granted(Manifest.permission.POST_NOTIFICATIONS))) {
+            val open=PendingIntent.getActivity(app,0,Intent(app,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
+            app.getSystemService(NotificationManager::class.java).notify(101,
+                NotificationCompat.Builder(app,"alerts").setSmallIcon(R.drawable.shield)
+                    .setContentTitle("Safety check-in due soon").setContentText("Open your timer to check in.")
+                    .setAutoCancel(true).setTimeoutAfter(timer.deadline-System.currentTimeMillis())
+                    .setContentIntent(open).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).build())
+        }
+        Result.success()
     }
 }
 class SafetyWork(context: Context, params: WorkerParameters) : CoroutineWorker(context,params) {

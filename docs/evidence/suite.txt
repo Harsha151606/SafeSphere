@@ -1,0 +1,9 @@
+com.safesphere.app.EvidenceTest:.
+com.safesphere.app.LiveTest:.
+com.safesphere.app.MigrationTest:.
+com.safesphere.app.NetworkTest:.
+com.safesphere.app.UiTest:.
+
+Time: 21.235
+
+OK (5 tests)

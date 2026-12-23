@@ -15,7 +15,7 @@ class SafetyService {
         this.db=db; this.accounts=accounts; this.push=push;
     }
     private static final RowMapper<Summary> SUMMARY=(r,n)->new Summary(r.getString("id"),r.getString("kind"),r.getString("state"),r.getLong("occurred_at"));
-    private static final RowMapper<TimerState> TIMER=(r,n)->new TimerState(r.getString("id"),r.getLong("due_at"),r.getString("state"));
+    private static final RowMapper<TimerState> TIMER=(r,n)->new TimerState(r.getString("id"),r.getLong("due_at"),r.getString("state"),r.getInt("grace_seconds"));
     void history(String id,String entry) {
         db.update("INSERT INTO emergency_history(alert_id,entry,created_at) VALUES (?,?,?)",id,entry,now());
     }
@@ -26,8 +26,8 @@ class SafetyService {
         return db.query("SELECT * FROM emergency_alerts WHERE id=? AND owner_id=?",SUMMARY,id,owner).stream().findFirst();
     }
     private Point point(String id) {
-        return db.query("SELECT * FROM emergency_locations WHERE alert_id=?",
-            (r,n)->new Point(r.getDouble("latitude"),r.getDouble("longitude"),r.getLong("captured_at")),id).stream().findFirst().orElse(null);
+        return db.query("SELECT * FROM emergency_locations WHERE alert_id=? ORDER BY captured_at DESC LIMIT 1",
+            (r,n)->new Point(r.getDouble("latitude"),r.getDouble("longitude"),r.getLong("captured_at"),r.getObject("accuracy_m",Double.class)),id).stream().findFirst().orElse(null);
     }
     Detail detail(long owner,String id) {
         Summary a=get(owner,id).orElseThrow(Security::missing);
@@ -39,7 +39,7 @@ class SafetyService {
             (r,i)->new Attempt(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getLong(5)),id);
         var entries=db.query("SELECT entry,created_at FROM emergency_history WHERE alert_id=? ORDER BY id",
             (r,i)->new Entry(r.getString(1),r.getLong(2)),id);
-        return new Detail(a,point(id),next,attempts,entries);
+        return new Detail(a,point(id),next,attempts,entries,receipts(owner,id));
     }
     Detail create(long owner,CreateAlert r) {
         accounts.lock(owner);
@@ -52,7 +52,7 @@ class SafetyService {
         }
         var timer=timer(owner,id);
         if(timer.isPresent()) {
-            if(!r.kind().equals("TIMER") || !timer.get().state().equals("ARMED") || timer.get().dueAt()>now()+2000)
+            if(!r.kind().equals("TIMER") || !timer.get().state().equals("ARMED") || deadline(timer.get())>now())
                 throw conflict("Timer is closed or not due");
             db.update("UPDATE safety_timers SET state='EXPIRED',updated_at=? WHERE id=?",now(),id);
         }
@@ -64,7 +64,32 @@ class SafetyService {
         return detail(owner,id);
     }
     private void locate(String id,Point p) {
-        db.update("INSERT INTO emergency_locations VALUES (?,?,?,?)",id,p.latitude(),p.longitude(),p.capturedAt());
+        if(p.capturedAt()>now()+60000) throw bad("Invalid location time");
+        db.update("INSERT INTO emergency_locations VALUES (?,?,?,?,?)",id,p.latitude(),p.longitude(),p.capturedAt(),p.accuracy());
+    }
+    Detail location(long owner,String id,Point p) {
+        accounts.lock(owner);
+        var a=get(owner,id).orElseThrow(Security::missing);
+        if(!a.state().equals("SUBMITTED")) throw conflict("Location sharing has ended");
+        if(p.capturedAt()>now()+60000) throw bad("Invalid location time");
+        var previous=point(id);
+        if(previous==null || previous.capturedAt()<p.capturedAt()) {
+            if(previous==null) locate(id,p);
+            else {
+                db.update("INSERT INTO location_history (alert_id,captured_at,latitude,longitude,accuracy_m) SELECT alert_id,captured_at,latitude,longitude,accuracy_m FROM emergency_locations WHERE alert_id=?",id);
+                db.update("UPDATE emergency_locations SET latitude=?,longitude=?,captured_at=?,accuracy_m=? WHERE alert_id=?",
+                    p.latitude(),p.longitude(),p.capturedAt(),p.accuracy(),id);
+            }
+            history(id,"Location updated");
+        }
+        return detail(owner,id);
+    }
+    List<Receipt> receipts(long owner,String id) {
+        get(owner,id).orElseThrow(Security::missing);
+        return db.query("""
+            SELECT e.contact_id,k.source,k.acknowledged_at FROM alert_acknowledgements k
+            JOIN escalation_events e ON e.id=k.event_id WHERE k.alert_id=?""",
+            (r,n)->new Receipt(r.getLong(1),r.getString(2),r.getLong(3)),id);
     }
     private Long event(String id,long contact) {
         return db.query("SELECT id FROM escalation_events WHERE alert_id=? AND contact_id=?",
@@ -102,6 +127,20 @@ class SafetyService {
         accounts.lock(owner);
         if(db.queryForObject("SELECT COUNT(*) FROM emergency_alerts WHERE id=? AND owner_id=? AND state='SUBMITTED' AND next_at<=?",
                 Integer.class,id,owner,now())>0) advance(owner,id);
+    }
+    // A delayed relay must not reopen a local incident closed before its first upload.
+    Detail closeLocal(long owner,String id,ChangeState change) {
+        accounts.lock(owner);
+        if(get(owner,id).isPresent()) return resolve(owner,id);
+        if(change.kind()==null || change.occurredAt()==null) throw missing();
+        var timer=timer(owner,id);
+        if(timer.isPresent() && !change.kind().equals("TIMER")) throw conflict("Timer ID in use");
+        db.update("UPDATE safety_timers SET state='CANCELLED',updated_at=? WHERE owner_id=? AND id=? AND state='ARMED'",now(),owner,id);
+        db.update("INSERT INTO emergency_alerts VALUES (?,?,?,'RESOLVED',?,?,?,NULL)",
+            id,owner,change.kind(),change.occurredAt(),now(),accounts.rule(owner).seconds());
+        history(id,"Owner closed on device before upload");
+        audit("close_local",owner);
+        return detail(owner,id);
     }
     Detail resolve(long owner,String id) {
         accounts.lock(owner);
@@ -171,7 +210,7 @@ class SafetyService {
         if(!timers(owner).isEmpty()) throw conflict("Another timer is already armed");
         if(r.dueAt()<=now() || r.dueAt()>now()+86400000L) throw bad("Timer must expire within 24 hours");
         if(get(owner,r.id().toString()).isPresent()) throw conflict("ID already used");
-        db.update("INSERT INTO safety_timers VALUES (?,?,?,'ARMED',?)",r.id().toString(),owner,r.dueAt(),now());
+        db.update("INSERT INTO safety_timers VALUES (?,?,?,'ARMED',?,?)",r.id().toString(),owner,r.dueAt(),now(),r.graceSeconds());
         audit("arm",owner);
         return timer(owner,r.id().toString()).orElseThrow();
     }
@@ -183,9 +222,10 @@ class SafetyService {
         audit("check_in",owner);
         return timer(owner,id).orElseThrow();
     }
+    private long deadline(TimerState t) { return t.dueAt()+1000L*t.graceSeconds(); }
     void expire(long owner,String id) {
         accounts.lock(owner);
-        timer(owner,id).filter(t->t.state().equals("ARMED") && t.dueAt()<=now()).ifPresent(t->
+        timer(owner,id).filter(t->t.state().equals("ARMED") && deadline(t)<=now()).ifPresent(t->
             create(owner,new CreateAlert(UUID.fromString(id),"TIMER",t.dueAt(),null)));
     }
 }

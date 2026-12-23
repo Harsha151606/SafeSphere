@@ -41,6 +41,101 @@ class FlowsTest {
     long contact(String t,String number,int priority,String pair) throws Exception {
         return post("/contacts",t,new ContactInput("Test",number,priority,pair,false)).get("id").asLong();
     }
+    @Autowired SafetyService safety;
+
+    @Test void cancellationBeforeDelayedUpload() throws Exception {
+        var owner=token(register());
+        contact(owner,"+12025550101",1,null);
+        var id=UUID.randomUUID();
+        long time=Security.now();
+        call("PATCH","/api/v1/emergencies/"+id+"/status",owner,new ChangeState("RESOLVED","SOS",time),200);
+        var late=post("/api/v1/emergencies",owner,new CreateAlert(id,"SOS",time,new Point(1,2,time)));
+        assertThat(late.at("/alert/state").asText()).isEqualTo("RESOLVED");
+        assertThat(late.path("location").isNull()).isTrue();
+        assertThat(late.path("attempts").size()).isZero();
+    }
+    @Test void authenticatedRelayAndReplay() throws Exception {
+        var gen=java.security.KeyPairGenerator.getInstance("EC");
+        gen.initialize(256);
+        var key=gen.generateKeyPair();
+        String origin=token(register()),gateway=token(register()),stranger=token(register());
+        String path="/api/v1/relay/messages";
+        var cert=json.treeToValue(post("/api/v1/relay/devices",origin,new Enrollment(key.getPublic().getEncoded())),Credentials.class);
+        var server=com.safesphere.wire.RelayPacket.key("RSA",cert.server());
+        var uuid=UUID.randomUUID();
+        long now=Security.now();
+        var body=json.writeValueAsBytes(new CreateAlert(uuid,"SOS",now,new Point(1,2,now)));
+        var packet=com.safesphere.wire.RelayPacket.encode(uuid,now,body,cert.certificate(),key.getPrivate(),server);
+        var expired=com.safesphere.wire.RelayPacket.encode(uuid,now-910000,body,cert.certificate(),key.getPrivate(),server);
+        call("POST",path,gateway,new Forward(expired),400);
+        var corrupt=packet.clone();
+        corrupt[corrupt.length-1]^=1;
+        call("POST",path,gateway,new Forward(corrupt),400);
+        call("POST",path,gateway,new Forward(com.safesphere.wire.RelayPacket.encode(uuid,now,body,cert.certificate(),
+            gen.generateKeyPair().getPrivate(),server)),400);
+        var result=post(path,gateway,new Forward(packet));
+        assertThat(result.path("hops").asInt()).isOne();
+        assertThat(post(path,gateway,new Forward(packet))).isEqualTo(result);
+        assertThat(get("/alerts",origin).size()).isOne();
+        assertThat(get("/alerts",gateway).size()).isZero();
+        call("GET","/alerts/"+uuid,gateway,null,404);
+        call("GET",path+"/"+uuid,stranger,null,404);
+        post(path+"/"+uuid+"/ack",gateway,null);
+        assertThat(get(path+"/"+uuid,origin).path("ackAt").asLong()).isPositive();
+        assertThat(get("/alerts/"+uuid,origin).at("/alert/state").asText()).isEqualTo("SUBMITTED");
+        call("DELETE","/api/v1/relay/devices/me",origin,null,200);
+        call("POST",path,gateway,new Forward(packet),404);
+    }
+
+    @Test void versionedApi() throws Exception {
+        var a=post("/api/v1/auth/register",null,new Register(uuid()+"@example.org","Owner",password));
+        String t=token(a),b=token(register());
+        assertThat(t.split("\\.")).hasSize(3);
+        var paths=get("/v3/api-docs",null).path("paths");
+        assertThat(paths.path("/api/v1/emergencies").path("post").path("security").get(0).has("bearer")).isTrue();
+        assertThat(paths.path("/api/v1/auth/login").path("post").has("security")).isFalse();
+        String c="/api/v1/contacts/"+contact(t,"+12025550101",1,null);
+        assertThat(get(c,t).path("paired").asBoolean()).isFalse();
+        var pair=post("/api/v1/users/me/pair",b,null);
+        assertThat(post(c+"/verify",t,pair).path("paired").asBoolean()).isTrue();
+        var id=UUID.randomUUID();
+        String e="/api/v1/emergencies/"+id;
+        long time=System.currentTimeMillis();
+        post("/api/v1/emergencies",t,new CreateAlert(id,"SOS",time,new Point(1,2,time)));
+        Point p=new Point(2.,3.,time+100,4.);
+        call("POST",e+"/locations",b,p,404);
+        post(e+"/locations",t,p);
+        post(e+"/locations",t,p);
+        assertThat(get(e,t).at("/location/accuracy").asDouble()).isEqualTo(4);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM location_history WHERE alert_id=?",Integer.class,id.toString())).isEqualTo(1);
+        get(e+"/deliveries",t);
+        post(e+"/acknowledgements",b,null);
+        assertThat(get(e+"/acknowledgements",t).size()).isOne();
+        call("PATCH",e+"/status",t,Map.of("state","RESOLVED"),200);
+        call("POST",e+"/locations",t,p,409);
+        post("/api/v1/auth/logout",t,null);
+        call("GET","/api/v1/users/me",t,null,401);
+    }
+
+    @Test void graceAndConcurrentExpiry() throws Exception {
+        var a=register();
+        String t=token(a),path="/api/v1/safety-timers";
+        long owner=a.at("/profile/id").asLong();
+        for(String action:List.of("check-in","cancel","expire")) {
+            var id=uuid();
+            post(path,t,new TimerInput(UUID.fromString(id),System.currentTimeMillis()+5000,90));
+            db.update("UPDATE safety_timers SET due_at=? WHERE id=?",System.currentTimeMillis()-1000,id);
+            safety.expire(owner,id);
+            assertThat(get(path+"/"+id,t).path("state").asText()).isEqualTo("ARMED");
+            if(!action.equals("expire")) post(path+"/"+id+"/"+action,t,null);
+            db.update("UPDATE safety_timers SET due_at=1 WHERE id=?",id);
+            var jobs=java.util.stream.IntStream.range(0,5).mapToObj(i->
+                java.util.concurrent.CompletableFuture.runAsync(()->safety.expire(owner,id))).toList();
+            jobs.forEach(java.util.concurrent.CompletableFuture::join);
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM emergency_alerts WHERE id=?",Integer.class,id))
+                .isEqualTo(action.equals("expire")?1:0);
+        }
+    }
     @Test void authenticationRotationRevocationRecovery() throws Exception {
         JsonNode user=register(); String email=user.at("/profile/email").asText();
         call("GET","/contacts",null,null,401);

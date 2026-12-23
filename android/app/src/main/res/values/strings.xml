@@ -1,0 +1,4 @@
+<resources>
+    <string name="back_label">Back</string>
+    <string name="open_permissions">Open Android permissions</string>
+</resources>

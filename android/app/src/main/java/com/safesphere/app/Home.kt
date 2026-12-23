@@ -48,7 +48,7 @@ fun remaining(due:Long,now:Long):String {
             verticalArrangement=Arrangement.spacedBy(9.dp)) {
             Box(Modifier.size(210.dp).background(Color(0xfffce5e6),CircleShape),contentAlignment=Alignment.Center) {
                 Box(Modifier.size(184.dp).border(1.dp,Color(0xfff4acb2),CircleShape),contentAlignment=Alignment.Center) {
-                    Surface(onClick={show(vm.sos())},shape=CircleShape,color=Coral,shadowElevation=6.dp,
+                    Surface(onClick={vm.sos(show)},shape=CircleShape,color=Coral,shadowElevation=6.dp,
                         modifier=Modifier.size(162.dp).semantics { contentDescription="Activate emergency SOS" }) {
                         Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,
                             verticalArrangement=Arrangement.Center) {
@@ -67,7 +67,7 @@ fun remaining(due:Long,now:Long):String {
             Line(Icons.Rounded.MyLocation,"Current location",
                 if (!s.shareLocation) "Sharing off · manage in Settings"
                 else vm.point?.let { it.label()+" · "+stamp(it.capturedAt) } ?: "Tap to refresh") {
-                if (s.shareLocation) vm.gps() else go("Settings")
+                go("Location")
             }
             HorizontalDivider(color=Mist,thickness=2.dp)
             Line(Icons.Rounded.Groups,"Trusted contacts · ${s.people.size}",
@@ -122,7 +122,12 @@ fun remaining(due:Long,now:Long):String {
                 else -> "Details unavailable. Refresh when online."
             },Ink)
             (e?.time ?: a?.occurredAt)?.let { Note(stamp(it)) }
-            Note((e?.point ?: d?.location)?.let { "Location · "+it.label() } ?: "Location unavailable")
+            Note("ID · $id")
+            Note((d?.location ?: e?.point)?.let { "Location · "+it.label() } ?: "Location unavailable")
+            d?.acknowledgements?.forEach { receipt ->
+                val who=s.people.firstOrNull { it.id==receipt.contactId }?.name ?: "Contact #${receipt.contactId}"
+                Note("$who acknowledged · ${receipt.source.nice()} · "+stamp(receipt.acknowledgedAt),Ink)
+            }
             d?.nextAt?.let { Note("Next escalation · "+stamp(it)) }
             e?.error?.let { Note(it,Coral) }
             if (active || status=="ACKNOWLEDGED") Action("I'm safe · stop escalation",!vm.busy) { confirm=true }
@@ -143,6 +148,12 @@ fun remaining(due:Long,now:Long):String {
         }
         Panel {
             Heading("Communication attempts")
+            if(e!=null) {
+                val flow=remember(id) { vm.store.queue.attempts(vm.store.owner ?: -1L,id) }
+                val entries by flow.collectAsState(emptyList())
+                entries.distinctBy { it.channel }.forEach { Note("${it.channel} · ${it.state.nice()}",Ink) }
+                if(e.active && e.retryAt!=null) Note("Retry ${e.retries} · estimated "+stamp(e.retryAt),Gold)
+            }
             if (d?.attempts.isNullOrEmpty() && e?.texts.isNullOrEmpty()) Note("No reports yet")
             d?.attempts?.forEach { Note("${it.name} · ${it.channel} · ${it.status.nice()}",Ink) }
             e?.texts?.filter { !it.synced }?.forEach {

@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites><testsuite name="com.safesphere.app.EngineTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-23T20:57:57" time="0.002">
+  <testcase name="exponentialRetryAndGrace" classname="com.safesphere.app.EngineTest" time="0.002" />
+  <testcase name="submissionIsNotDelivery" classname="com.safesphere.app.EngineTest" time="0.0" />
+  <testcase name="concurrentActivation" classname="com.safesphere.app.EngineTest" time="0.0" />
+  </testsuite><testsuite name="com.safesphere.app.PolicyTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-23T20:57:57" time="0.195">
+  <testcase name="permissionGates" classname="com.safesphere.app.PolicyTest" time="0.001" />
+  <testcase name="queuedAndEscalatedWithoutDuplicates" classname="com.safesphere.app.PolicyTest" time="0.009" />
+  <testcase name="retrofitRefreshesOnceAndReplaysRequest" classname="com.safesphere.app.PolicyTest" time="0.179" />
+  <testcase name="smsReportsAreMonotonicAndConcise" classname="com.safesphere.app.PolicyTest" time="0.006" />
+  <testcase name="providerAcceptanceAndAcknowledgementAreDistinct" classname="com.safesphere.app.PolicyTest" time="0.0" />
+  </testsuite><testsuite name="com.safesphere.app.FramesTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-23T20:57:57" time="0.01">
+  <testcase name="missingFrame" classname="com.safesphere.app.FramesTest" time="0.0" />
+  <testcase name="oversized" classname="com.safesphere.app.FramesTest" time="0.0" />
+  <testcase name="roundTripAllMtus" classname="com.safesphere.app.FramesTest" time="0.01" />
+  </testsuite></testsuites>

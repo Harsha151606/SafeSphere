@@ -1,0 +1,25 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fitsSystemWindows="true" android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp">
+        <com.google.android.material.button.MaterialButton android:id="@+id/back"
+            style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/back_label"/>
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#102942" android:textStyle="bold" android:textSize="27sp" android:layout_marginBottom="20dp"/>
+        <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content">
+            <TextView android:id="@+id/readings" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:background="#FFFFFF" android:textColor="#102942" android:textSize="17sp" android:padding="20dp" android:lineSpacingExtra="5dp"/>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.button.MaterialButton android:id="@+id/change"
+            android:layout_marginTop="18dp" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="54dp"/>
+        <com.google.android.material.button.MaterialButton android:id="@+id/permissions"
+            style="@style/Widget.Material3.Button.OutlinedButton" android:text="@string/open_permissions"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="54dp"/>
+        <com.google.android.material.button.MaterialButton android:id="@+id/relay"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="54dp"/>
+        <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="16dp" android:textColor="#765100" android:accessibilityLiveRegion="polite" android:textSize="16sp"/>
+    </LinearLayout>
+</ScrollView>

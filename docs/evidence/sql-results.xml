@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="com.safesphere.FlowsTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-12-23T21:00:15" time="6.357">
+  <testcase name="timerCancellationAndExpiry()" classname="com.safesphere.FlowsTest" time="0.432" />
+  <testcase name="authenticationRotationRevocationRecovery()" classname="com.safesphere.FlowsTest" time="1.38" />
+  <testcase name="pairInboxPushAndHaltEscalation()" classname="com.safesphere.FlowsTest" time="0.738" />
+  <testcase name="versionedApi()" classname="com.safesphere.FlowsTest" time="0.619" />
+  <testcase name="concurrentRetryCreatesOneRow()" classname="com.safesphere.FlowsTest" time="0.254" />
+  <testcase name="optOutDoesNotSendQueuedPush()" classname="com.safesphere.FlowsTest" time="0.464" />
+  <testcase name="durableIdempotentSosEscalationAndSmsEvidence()" classname="com.safesphere.FlowsTest" time="0.508" />
+  <testcase name="contactsAndOwnership()" classname="com.safesphere.FlowsTest" time="0.472" />
+  <testcase name="graceAndConcurrentExpiry()" classname="com.safesphere.FlowsTest" time="0.254" />
+  <testcase name="authenticatedRelayAndReplay()" classname="com.safesphere.FlowsTest" time="0.731" />
+  <testcase name="cancellationBeforeDelayedUpload()" classname="com.safesphere.FlowsTest" time="0.231" />
+  <testcase name="rateLimitsNewSos()" classname="com.safesphere.FlowsTest" time="0.272" />
+  </testsuite>

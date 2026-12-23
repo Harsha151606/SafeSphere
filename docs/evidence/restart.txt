@@ -1,0 +1,34 @@
+Running prepare
+
+com.safesphere.app.RecoveryDrill:.
+
+Time: 0.909
+
+OK (1 test)
+
+
+Running save
+
+com.safesphere.app.RecoveryDrill:.
+
+Time: 0.126
+
+OK (1 test)
+
+
+Running restore
+
+com.safesphere.app.RecoveryDrill:.
+
+Time: 0.028
+
+OK (1 test)
+
+
+Running verify
+
+com.safesphere.app.RecoveryDrill:.
+
+Time: 0.662
+
+OK (1 test)

@@ -75,6 +75,11 @@ import androidx.compose.ui.unit.*
 }
 @Composable fun TimerPage(vm:Dashboard,s:State,go:(String)->Unit) {
     var minutes by rememberSaveable { mutableStateOf("15") }
+    var grace by rememberSaveable { mutableStateOf("0") }
+    val reminders=androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
+        vm.message=if(it) "Reminders enabled" else "Reminders are off"
+    }
     val timer=s.timer
     Page("Safety timer","If you miss your check-in, SafeSphere starts an SOS.") {
         if(timer==null) {
@@ -86,11 +91,14 @@ import androidx.compose.ui.unit.*
                     }
                 }
                 Field("Minutes · 1 to 1440",minutes,KeyboardType.Number) { minutes=it }
+                Field("Grace period · 0 to 900 seconds",grace,KeyboardType.Number) { grace=it }
+                if(android.os.Build.VERSION.SDK_INT>=33 && !vm.app.granted(android.Manifest.permission.POST_NOTIFICATIONS))
+                    TextButton(onClick={reminders.launch(android.Manifest.permission.POST_NOTIFICATIONS)}) { Text("Allow check-in reminders") }
                 Note(if(vm.online) "When confirmed, the server also monitors your countdown."
                     else "Offline. Device scheduling may be delayed by Android.",Gold)
                 if (s.people.isEmpty()) TextButton(onClick={go("Contacts")}) { Text("Add a trusted contact first") }
-                else Action("Start safety timer",minutes.toIntOrNull() in 1..1440 && !vm.busy) {
-                    vm.task { vm.app.arm(minutes.toInt()) }
+                else Action("Start safety timer",minutes.toIntOrNull() in 1..1440 && grace.toIntOrNull() in 0..900 && !vm.busy) {
+                    vm.task { vm.app.arm(minutes.toInt(),grace.toInt()) }
                 }
             }
             s.events.firstOrNull { it.kind=="TIMER" && it.active }?.let { Panel(Peach) {
@@ -98,7 +106,8 @@ import androidx.compose.ui.unit.*
             } }
         } else Panel {
             Tag(timer.sync)
-            Text(remaining(timer.dueAt,vm.now),fontSize=42.sp,fontWeight=FontWeight.Bold,lineHeight=50.sp)
+            if(timer.graceSeconds>0) Note(if(vm.now>=timer.dueAt) "Grace period · check in now" else "Grace · ${timer.graceSeconds} seconds",Gold)
+            Text(remaining(if(vm.now>=timer.dueAt) timer.deadline else timer.dueAt,vm.now),fontSize=42.sp,fontWeight=FontWeight.Bold,lineHeight=50.sp)
             Note("Due "+stamp(timer.dueAt))
             if(timer.close!=null) Note("Check-in queued. The server may still alert contacts. Reconnect to confirm.",Coral)
             else if(timer.sync!="ON SERVER") Note("No confirmed server timer. Android may delay background work.",Gold)

@@ -1,0 +1,13 @@
+{"status":"up"}NAME                   IMAGE              COMMAND                  SERVICE   CREATED              STATUS                        PORTS
+safesphereqa-api-1     safesphereqa-api   "java -jar /opt/safe…"   api       7 seconds ago        Up 6 seconds                  127.0.0.1:18080->8080/tcp
+safesphereqa-mysql-1   mysql:8.0          "docker-entrypoint.s…"   mysql     About a minute ago   Up About a minute (healthy)   3306/tcp, 33060/tcp
+ Container safesphereqa-api-1 Stopping
+ Container safesphereqa-api-1 Stopped
+ Container safesphereqa-api-1 Removing
+ Container safesphereqa-api-1 Removed
+ Container safesphereqa-mysql-1 Stopping
+ Container safesphereqa-mysql-1 Stopped
+ Container safesphereqa-mysql-1 Removing
+ Container safesphereqa-mysql-1 Removed
+ Network safesphereqa_default Removing
+ Network safesphereqa_default Removed

@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!backend/
+!backend/build/
+!backend/build/libs/
+!backend/build/libs/safesphere-api-1.0.0.jar

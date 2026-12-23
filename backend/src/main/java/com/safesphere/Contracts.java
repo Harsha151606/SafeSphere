@@ -21,16 +21,20 @@ record ContactInput(@NotBlank @Size(max=70) String name, @NotNull @Pattern(regex
                     @Min(1) @Max(99) int priority,@Size(max=100) String pairCode,boolean unpair) {}
 record Rule(@Min(30) @Max(3600) int seconds) {}
 record Point(@NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
-             @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,@Positive long capturedAt) {}
+             @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,@Positive long capturedAt, @PositiveOrZero Double accuracy) {
+    Point(double lat,double lon,long time) { this(lat,lon,time,null); }
+}
 record CreateAlert(@NotNull UUID id, @NotNull @Pattern(regexp="SOS|TIMER") String kind,
                    @Positive long occurredAt, @Valid Point location) {}
-record TimerInput(@NotNull UUID id,@Positive long dueAt) {}
-record TimerState(String id,long dueAt,String state) {}
+record TimerInput(@NotNull UUID id,@Positive long dueAt, @Min(0) @Max(900) int graceSeconds) {
+    TimerInput(UUID id,long dueAt) { this(id,dueAt,0); }
+}
+record TimerState(String id,long dueAt,String state,int graceSeconds) {}
 record CloseTimer(@NotNull @Pattern(regexp="SAFE|CANCELLED") String state) {}
 record Sms(@Positive long contactId, @NotNull @Pattern(regexp="[a-f0-9]{64}") String codeHash,
            @NotNull @Pattern(regexp="ATTEMPTED|ACCEPTED|SENT|DELIVERED|FAILED|REPORT_UNKNOWN|COMPOSER_OPENED") String status) {}
 record Attempt(long contactId,String name,String channel,String status,long updatedAt) {}
 record Entry(String entry,long createdAt) {}
 record Summary(String id,String kind,String state,long occurredAt) {}
-record Detail(Summary alert,Point location,Long nextAt,List<Attempt> attempts,List<Entry> history) {}
+record Detail(Summary alert,Point location,Long nextAt,List<Attempt> attempts,List<Entry> history,List<Receipt> acknowledgements) {}
 record Incoming(Summary alert,String sender,Point location) {}

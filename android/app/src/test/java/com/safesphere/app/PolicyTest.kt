@@ -60,8 +60,8 @@ class PolicyTest {
             var session=Tokens(Profile(1,"t@example.org","Test"),UUID.randomUUID().toString(),"test")
             val api=apiFor(server.url("/").toString(),{session},{session=it})
             assertTrue(api.contacts().runCall().isEmpty())
-            assertEquals("/contacts",server.takeRequest().path)
-            assertEquals("/auth/refresh",server.takeRequest().path)
+            assertEquals("/api/v1/contacts",server.takeRequest().path)
+            assertEquals("/api/v1/auth/refresh",server.takeRequest().path)
             assertEquals("Bearer next",server.takeRequest().getHeader("Authorization"))
         }
     }

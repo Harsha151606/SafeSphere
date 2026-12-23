@@ -54,6 +54,9 @@ if [[ -f "$dir/first-start.sql" ]]; then mv "$dir/first-start.sql" "$dir/initial
 export DB_URL="jdbc:mysql://127.0.0.1:$port/safesphere?connectionTimeZone=UTC&sslMode=REQUIRED"
 export BIND_ADDRESS=127.0.0.1 PORT="${PORT:-8080}"
 export FIREBASE_PROJECT_ID=""
+if [[ ! -s "$dir/jwt" ]]; then openssl rand -base64 48 > "$dir/jwt"; fi
+export JWT_SECRET_BASE64="$(cat "$dir/jwt")"
+export RELAY_KEY_DIR="$dir/relay-keys"
 java -jar backend/build/libs/safesphere-api-1.0.0.jar &
 api=$!
 if [[ "${1:-}" == "--check" ]]; then
