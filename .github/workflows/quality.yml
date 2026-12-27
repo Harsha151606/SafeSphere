@@ -1,0 +1,72 @@
+name: SafeSphere local verification
+on:
+  push:
+    branches: [main, "stabilize/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: API on H2 and MySQL 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: safesphere_test
+          MYSQL_USER: qa
+          MYSQL_PASSWORD: local-fixture-only
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s --health-timeout=5s --health-retries=25
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: H2 regression tests and API build
+        run: ./gradlew --no-daemon test bootJar
+      - name: MySQL regression tests on a fresh database
+        env:
+          TEST_DB_URL: jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports[3306] }}/safesphere_test?sslMode=REQUIRED&connectionTimeZone=UTC
+          TEST_DB_USER: qa
+          TEST_DB_PASSWORD: local-fixture-only
+        run: ./gradlew --no-daemon test
+  android:
+    name: Android tests, lint and no-SMS builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check Android SDK
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - name: Run JVM tests, lint and build both debug APKs
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Build isolated test app and instrumentation
+        run: ./gradlew --no-daemon --init-script ../scripts/qa-device.init.gradle -PapiUrl=http://127.0.0.1:8080/ :app:assembleDebug :app:assembleDebugAndroidTest

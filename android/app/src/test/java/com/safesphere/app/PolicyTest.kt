@@ -65,4 +65,32 @@ class PolicyTest {
             assertEquals("Bearer next",server.takeRequest().getHeader("Authorization"))
         }
     }
+    @Test fun staleCallbackDoesNotReopenASuccessfulRetry() {
+        val old=TextAttempt(1,state="FAILED",time=5000)
+        val sent=TextAttempt(1,state="SENT",time=67000)
+        val single=e.copy(targets=listOf(primary))
+        val before=single.text(old).text(sent)
+        // Vault.report receives this broadcast after the retry. advance ignores it.
+        val after=before.text(old.advance("SENT"))
+        assertEquals(before,after)
+        assertTrue(after.eligible(140000,false).isEmpty())
+    }
+    @Test fun previousDeliveryBlocksMoreTextsEvenWithOutOfOrderHistory() {
+        val sent=TextAttempt(1,state="DELIVERED",time=6000)
+        val failure=TextAttempt(1,state="FAILED",time=75000)
+        val saved=e.copy(texts=listOf(sent,failure))
+        assertEquals(listOf(secondary),saved.eligible(160000,false))
+        val newer=saved.text(TextAttempt(1,state="CREATED"))
+        assertEquals(listOf(secondary),newer.eligible(160000,false))
+    }
+    @Test fun retriesRespectMostRecentFailureTimeAndThreeAttemptLimit() {
+        val single=e.copy(targets=listOf(primary))
+        val first=TextAttempt(1,state="FAILED",time=6000)
+        val second=TextAttempt(1,state="FAILED",time=70000)
+        val reversed=single.copy(texts=listOf(second,first))
+        assertTrue(reversed.eligible(129999,false).isEmpty())
+        assertEquals(listOf(primary),reversed.eligible(130000,false))
+        val third=TextAttempt(1,state="FAILED",time=130001)
+        assertTrue(reversed.text(third).eligible(200000,false).isEmpty())
+    }
 }

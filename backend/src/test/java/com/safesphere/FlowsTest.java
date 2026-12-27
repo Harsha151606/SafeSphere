@@ -22,11 +22,14 @@ class FlowsTest {
     @Autowired JdbcTemplate db;
     @Autowired Dispatch dispatch;
     @MockitoBean PushGateway push;
+    private static final java.util.concurrent.atomic.AtomicInteger CLIENT = new java.util.concurrent.atomic.AtomicInteger();
+    final String clientAddress="127.0.0."+CLIENT.incrementAndGet();
     final String password=UUID.randomUUID().toString();
     String uuid() { return UUID.randomUUID().toString(); }
     String token(JsonNode n) { return n.path("access").asText(); }
     JsonNode call(String method,String path,String token,Object body,int expected) throws Exception {
-        var request=request(HttpMethod.valueOf(method),path).contentType(MediaType.APPLICATION_JSON);
+        var request=request(HttpMethod.valueOf(method),path).contentType(MediaType.APPLICATION_JSON)
+            .with(q -> { q.setRemoteAddr(clientAddress); return q; });
         if(token!=null) request.header("Authorization","Bearer "+token);
         if(body!=null) request.content(json.writeValueAsBytes(body));
         var res=mvc.perform(request).andReturn().getResponse();
@@ -253,5 +256,44 @@ class FlowsTest {
     @Test void rateLimitsNewSos() throws Exception {
         String a=token(register());
         for(int i=0;i<13;i++) call("POST","/alerts",a,new CreateAlert(UUID.randomUUID(),"SOS",Security.now(),null),i<12?200:429);
+    }
+
+    @Test void unsupportedMethodIsClientError() throws Exception {
+        String token=token(register());
+        call("PUT","/api/v1/emergencies",token,java.util.Map.of(),405);
+    }
+    @Test void unknownRouteIsNotServerFailure() throws Exception {
+        String token=token(register());
+        call("GET","/api/v1/missing-qa-route",token,null,404);
+    }
+    @Test void unsupportedMediaIsClientError() throws Exception {
+        String token=token(register());
+        var result=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/emergencies").header("Authorization","Bearer "+token)
+            .contentType("text/plain").content("test")).andReturn().getResponse();
+        assertThat(result.getStatus()).isEqualTo(415);
+    }
+    @Test void futureAlertTimestampIsRejected() throws Exception {
+        String token=token(register());
+        call("POST","/api/v1/emergencies",token,new CreateAlert(java.util.UUID.randomUUID(),"SOS",Security.now()+86400000L,null),400);
+    }
+
+    @Test void timerRetryRequiresOriginalDeadline() throws Exception {
+        checkTimerRetry(60_000,0);
+    }
+    @Test void timerRetryRequiresOriginalGracePeriod() throws Exception {
+        checkTimerRetry(0,30);
+    }
+    private void checkTimerRetry(long shift,int extraGrace) throws Exception {
+        String t=token(register());
+        TimerInput first=new TimerInput(UUID.randomUUID(),Security.now()+300000,60);
+        JsonNode armed=post("/timers",t,first);
+        assertThat(post("/api/v1/safety-timers",t,first)).isEqualTo(armed);
+        var changed=new TimerInput(first.id(),first.dueAt()+shift,first.graceSeconds()+extraGrace);
+        call("POST","/api/v1/safety-timers",t,changed,409);
+        assertThat(get("/timers/"+first.id(),t)).isEqualTo(armed);
+        assertThat(get("/timers",t).size()).isOne();
+        post("/timers/"+first.id()+"/close",t,new CloseTimer("SAFE"));
+        assertThat(post("/timers",t,first).path("state").asText()).isEqualTo("SAFE");
+        assertThat(get("/timers",t).isEmpty()).isTrue();
     }
 }

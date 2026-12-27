@@ -55,8 +55,8 @@ Expect five main tests. The optional RecoveryDrill and RadioDrill require separa
 
 | Automated suite | What it verifies |
 |---|---|
-| FlowsTest, 12 tests on each database | Login, registration, recovery, refresh and revocation, contact ownership, validation, CRUD, alert idempotency including concurrency, location persistence, SMS state ordering, inbox access, acknowledgement, mocked push failure/retry/acceptance and opt-out, timers, escalation, rate limits |
-| PolicyTest, 5 tests | Permission gates, phone syntax, queue order, retry suppression, escalation, distinct provider and acknowledgement states, SMS length and status ordering, token refresh and replay |
+| FlowsTest, 18 tests on each database | Login, registration, recovery, refresh and revocation, contact ownership, validation, CRUD, alert idempotency including concurrency, location persistence, SMS state ordering, inbox access, acknowledgement, mocked push failure/retry/acceptance and opt-out, timer retries with matching and conflicting schedules, escalation, rate limits |
+| PolicyTest, 8 tests | Permission gates, phone syntax, queue order, retry suppression, escalation, distinct provider and acknowledgement states, SMS length and status ordering, token refresh and replay |
 | LiveTest | Android Retrofit → Spring → MySQL, encrypted state reload, denied routes, contact updates, timer check-in, submitted and resolved states |
 | NetworkTest | Airplane mode leaves a durable pending record, connectivity resumes WorkManager, one server record |
 | EvidenceTest | Injected position reaches MySQL, synthetic sent result, missing delivery PDU and radio failure stay distinct, SMS code acknowledgement |
@@ -93,3 +93,36 @@ RecoveryDrill stores the UUID, saves an SOS offline, force-stops the process, re
 The optional direct SMS drill uses synthetic emulator numbers. With the two AVDs above and the backend on port 8080, build both APKs with `-PdirectSms=true` and install them on QA. Run `bash scripts/recovery-drill.sh sms`. Check the receiving Messages inbox separately. A carrier status report and an actual inbox item are different evidence.
 
 For an isolated debug test with two Android emulators, build with `-PdirectSms=true`. Use the virtual E.164 number `+1555521` followed by the recipient emulator's even console port (for example `+15555215584` for port 5584). The debug app converts the reserved virtual number to the console port when running on the Android emulator. Physical phones and release builds retain the original international address. A positive delivery callback is recorded as DELIVERED. Also inspect the recipient emulator's Messages inbox to independently verify receipt. Carrier delivery requires a consenting test contact and an active physical SIM.
+
+### Isolated Android test package
+
+For a dedicated test device or disposable emulator, use the optional Gradle init script below. It builds `com.safesphere.app.qa` and `com.safesphere.app.qa.test`. The ordinary application is separate. The script rejects direct SMS, a Firebase configuration, release tasks and non-loopback API URLs. The test expects no permissions, no saved session and no contacts. Keep the device unlocked. Use an isolated local SafeSphere backend with Firebase disabled and no production data.
+
+From the Android directory with Java 17 and cached Gradle dependencies, run the following commands. Substitute the authorized test serial for DEVICE. Stop if a QA package is already present or a port mapping is already in use. No permission grants or app-data resets are needed.
+
+```sh
+./gradlew --offline --init-script ../scripts/qa-device.init.gradle -PapiUrl=http://127.0.0.1:8080/ :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s DEVICE shell pm list packages com.safesphere.app.qa
+adb -s DEVICE reverse --list
+adb -s DEVICE install -t app/build/outputs/apk/debug/app-debug.apk
+adb -s DEVICE install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s DEVICE reverse --no-rebind tcp:8080 tcp:8080
+adb -s DEVICE shell am instrument -w -e qaDevice true -e class com.safesphere.app.DedicatedQueueTest com.safesphere.app.qa.test/androidx.test.runner.AndroidJUnitRunner
+adb -s DEVICE shell am instrument -w -e qaDevice true -e class com.safesphere.app.DedicatedPhoneTest com.safesphere.app.qa.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+If the UI runner starts but the phone stays on the home screen, keep it unlocked. While the second instrumentation command is running, use another terminal to bring only the isolated QA activity forward. Skip this step if the QA activity is already visible.
+
+```sh
+adb -s DEVICE shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n com.safesphere.app.qa/com.safesphere.app.MainActivity
+```
+
+Expect two separate runs, each reporting `OK (1 test)`. The first tests registration, a timer check-in, queue persistence, repeat submission, a single server record, resolution and logout. The second checks the visible registration, SOS with no recipients, resolution, timer navigation, connection checks and logout. Keep the phone unlocked and dismiss any installer screen before the UI test. The runner waits for enabled controls, selects the confirmation inside each dialog and verifies the resolved alert on the phone and server. A timeout is a failed check. If a run stops after login, remove only the temporary QA packages installed for that run and use a fresh installation before retrying. Do not clear or replace a pre-existing app. Never count an emulator pass as a physical-device result.
+
+Remove only the test packages and reverse mapping created in this run. Rebuild the normal debug APK without the init script before any standard emulator drills.
+
+```sh
+adb -s DEVICE reverse --remove tcp:8080
+adb -s DEVICE uninstall com.safesphere.app.qa.test
+adb -s DEVICE uninstall com.safesphere.app.qa
+```

@@ -43,6 +43,7 @@ class SafetyService {
     }
     Detail create(long owner,CreateAlert r) {
         accounts.lock(owner);
+        if(r.occurredAt()>now()+60000) throw bad("Invalid event time");
         String id=r.id().toString();
         var existing=get(owner,id);
         if(existing.isPresent()) {
@@ -133,6 +134,7 @@ class SafetyService {
         accounts.lock(owner);
         if(get(owner,id).isPresent()) return resolve(owner,id);
         if(change.kind()==null || change.occurredAt()==null) throw missing();
+        if(change.occurredAt()>now()+60000) throw bad("Invalid event time");
         var timer=timer(owner,id);
         if(timer.isPresent() && !change.kind().equals("TIMER")) throw conflict("Timer ID in use");
         db.update("UPDATE safety_timers SET state='CANCELLED',updated_at=? WHERE owner_id=? AND id=? AND state='ARMED'",now(),owner,id);
@@ -206,7 +208,12 @@ class SafetyService {
     TimerState arm(long owner,TimerInput r) {
         accounts.lock(owner);
         var old=timer(owner,r.id().toString());
-        if(old.isPresent()) return old.get();
+        if(old.isPresent()) {
+            var original=old.get();
+            if(original.dueAt()!=r.dueAt() || original.graceSeconds()!=r.graceSeconds())
+                throw conflict("Timer ID already used with a different deadline or grace period");
+            return original;
+        }
         if(!timers(owner).isEmpty()) throw conflict("Another timer is already armed");
         if(r.dueAt()<=now() || r.dueAt()>now()+86400000L) throw bad("Timer must expire within 24 hours");
         if(get(owner,r.id().toString()).isPresent()) throw conflict("ID already used");

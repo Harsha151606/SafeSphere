@@ -179,6 +179,7 @@ class BleRadio(private val app: Sphere,private val save: (ByteArray)->UUID) {
             check(result==0 && c.uuid==dataId)
             write(gatt)
         }
+        @Suppress("OVERRIDE_DEPRECATION") // Compatibility callback for API 26-32.
         override fun onCharacteristicRead(gatt: BluetoothGatt,c: BluetoothGattCharacteristic,result: Int)=guarded {
             check(result==0 && c.uuid==ackId && c.value.size==16)
             val input=ByteBuffer.wrap(c.value)

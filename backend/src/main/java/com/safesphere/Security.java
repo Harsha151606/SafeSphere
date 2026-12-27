@@ -95,6 +95,15 @@ class Errors {
     ResponseEntity<?> invalid() { return ResponseEntity.badRequest().body(Map.of("message","Check all input fields")); }
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<?> duplicate() { return ResponseEntity.status(409).body(Map.of("message","Record conflicts with existing data")); }
+    @ExceptionHandler({org.springframework.web.HttpRequestMethodNotSupportedException.class,
+            org.springframework.web.HttpMediaTypeNotSupportedException.class,
+            org.springframework.web.HttpMediaTypeNotAcceptableException.class,
+            org.springframework.web.servlet.resource.NoResourceFoundException.class})
+    ResponseEntity<?> clientError(Exception e) {
+        var error = (org.springframework.web.ErrorResponse)e;
+        return ResponseEntity.status(error.getStatusCode()).headers(error.getHeaders())
+            .body(Map.of("message", Objects.toString(error.getBody().getDetail(), "Invalid request")));
+    }
     @ExceptionHandler(Exception.class)
     ResponseEntity<?> unexpected(Exception e) {
         Security.LOG.error("Request failed ({})",e.getClass().getSimpleName());
