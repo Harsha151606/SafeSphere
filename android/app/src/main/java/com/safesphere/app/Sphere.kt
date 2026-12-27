@@ -67,7 +67,7 @@ class Sphere : Application() {
             override fun onLocationChanged(location: Location) { fixes.trySend(location) }
             override fun onProviderEnabled(provider: String) = Unit
             override fun onProviderDisabled(provider: String) = Unit
-            @Suppress("DEPRECATION")
+            @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // Required compatibility callback on older Android versions.
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
         val providers = if (fine) listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)

@@ -33,17 +33,29 @@ data class Event(
     }
     val active get() = state in listOf("SUBMITTED","PENDING","FAILED")
     fun note(message: String) = if (log.lastOrNull()?.entry == message) this else copy(log = (log + Entry(message)).takeLast(80))
-    fun text(change: TextAttempt) = copy(texts = texts.filterNot { it.code == change.code } + change)
-        .note("SMS #${change.contactId} · ${change.state}" + (change.failure?.let { " · $it" } ?: ""))
+    fun text(change: TextAttempt): Event {
+        // A callback for an earlier send must not move it ahead of a newer attempt.
+        val index = texts.indexOfFirst { it.code == change.code }
+        if (index >= 0 && texts[index] == change) return this
+        val next = if (index < 0) texts + change else texts.toMutableList().also { it[index] = change }
+        return copy(texts = next).note("SMS #${change.contactId} · ${change.state}" +
+            (change.failure?.let { " · $it" } ?: ""))
+    }
     fun eligible(now: Long, reachedApi: Boolean): List<ContactResponse> {
         if (!active) return emptyList()
         val due = ((now-time).coerceAtLeast(0) / (interval*1000L) + 1).coerceAtMost(targets.size.toLong()).toInt()
         return targets.filterIndexed { index, c ->
             val routes = detail?.attempts.orEmpty().filter { it.contactId == c.id }
             val pushed = routes.any { it.channel=="FCM" && it.status in listOf("PROVIDER_ACCEPTED","QUEUED","RETRYING") }
-            val prior = texts.lastOrNull { it.contactId == c.id }
-            val unsent = prior == null || prior.state=="CREATED" ||
-                (prior.state=="FAILED" && now-prior.time>=60000 && texts.count { it.contactId==c.id }<3)
+            // Older stored histories can already be in callback order. Check every
+            // attempt so a success or pending result always suppresses a duplicate.
+            val attempts = texts.filter { it.contactId == c.id }
+            val unsent = when {
+                attempts.isEmpty() -> true
+                attempts.any { it.state != "FAILED" && it.state != "CREATED" } -> false
+                attempts.any { it.state == "CREATED" } -> true
+                else -> attempts.size < 3 && now - attempts.maxOf { it.time } >= 60_000L
+            }
             unsent && !pushed && if (reachedApi) routes.isNotEmpty() else index<due
         }
     }

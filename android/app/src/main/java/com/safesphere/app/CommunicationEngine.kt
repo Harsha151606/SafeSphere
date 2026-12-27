@@ -50,7 +50,8 @@ class InternetSender(private val app: Sphere) : ChannelSender {
 class SmsSender(private val app: Sphere) : ChannelSender {
     private val store get()=app.store
     private val api get()=app.api
-    override fun send(current: Event,reached: Boolean): Stage {
+    override fun send(event: Event,reached: Boolean): Stage {
+        val current=event
         val id=current.id
         val eligible=current.eligible(System.currentTimeMillis(),reached)
         val blocked=SmsAlertSender.blocked(app,store.state.value.autoSms)

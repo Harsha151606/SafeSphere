@@ -1,5 +1,10 @@
 # SafeSphere verification report
 
+The [27 December follow-up](QA_2026-12-26.md) describes the current 18 backend and 14 Android JVM cases, including timer retry conflicts and delayed SMS callbacks. Earlier counts below refer to previous runs.
+
+> QA update, 26 December 2026: a new audit reran 16 backend tests on H2 and on an isolated MySQL schema, 11 Android JVM tests, Android lint and debug/test APK builds. All passed. Four Android instrumentation cases passed with app data reset between cases, followed by the synthetic GPS/SMS evidence case. The local timer/escalation/acknowledgement drill also passed. See [the QA update](QA_2026-12-26.md). The evidence table below is the original historical run, not the latest counts.
+
+
 Recorded 24 December 2026, local development environment. The QA schema and emulator accounts used synthetic data. The first direct phone trial reported in the earlier conversation used a different APK. Its receipt is excluded from this build's results.
 
 | Run | Observed evidence |

@@ -1,0 +1,22 @@
+// Use only with the debug variant on a dedicated test phone.
+// Keeps QA app data separate from an existing SafeSphere installation.
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        project.extensions.getByName('android').sourceSets.getByName('androidTest').java.srcDir(project.file('../../scripts/device-test'))
+        project.extensions.getByName('android').buildTypes.getByName('debug').applicationIdSuffix = '.qa'
+    }
+}
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':app')
+    def config = app.extensions.getByName('android').defaultConfig
+    if (config.buildConfigFields['DIRECT_SMS'].value != 'false')
+        throw new GradleException('Device QA must not enable direct SMS')
+    if (config.buildConfigFields['API_URL'].value != '"http://127.0.0.1:8080/"')
+        throw new GradleException('Device QA requires the USB loopback API URL')
+    if (app.file('google-services.json').exists())
+        throw new GradleException('Device QA must not include Firebase configuration')
+}
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name.toLowerCase().contains('release') })
+        throw new GradleException('Device QA is restricted to the debug variant')
+}
